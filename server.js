@@ -89,7 +89,8 @@ const skyTime = () => frozenAt ?? ((Date.now() - skyStart) / 1000) % CYCLE;
 const skyMessage = () => JSON.stringify({ type: 'sky', at: skyTime(), frozen: frozenAt !== null });
 function setTime(at) { skyStart = Date.now() - at * 1000; if (frozenAt !== null) frozenAt = at; }
 let farSound = false; // true = buo ang music kahit malayo
-const modsMessage = () => JSON.stringify({ type: 'mods', far: farSound });
+let noPing = false; // true = walang ping request, tipid sa bandwidth
+const modsMessage = () => JSON.stringify({ type: 'mods', far: farSound, noPing });
 // Ang pinto at basket ay pareho para sa lahat
 // null = awtomatiko; true/false = pinilit gamit ang E hanggang makaalis ang lahat sa pinto
 let doorForce = null;
@@ -110,10 +111,11 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 wss.on('connection', ws => {
   const id = ws.id = nextId++;
   ws.on('error', () => {});
+  ws.send(modsMessage()); // para alam agad kung naka-off ang ping
   ws.on('message', data => {
     let m;
     try { m = JSON.parse(data); } catch { return; }
-    if (m?.type === 'ping' && Number.isFinite(m.t)) return ws.send(JSON.stringify({ type: 'pong', t: m.t }));
+    if (m?.type === 'ping' && !noPing && Number.isFinite(m.t)) return ws.send(JSON.stringify({ type: 'pong', t: m.t }));
     if (m?.type === 'join' && !players.has(id)) {
       const name = String(m.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 16);
       if (!name) return;
@@ -137,8 +139,8 @@ wss.on('connection', ws => {
       ws.lastNight = Date.now();
       // Pwede pa ring pabilisin ni Marvin: lalaktaw sa simula ng pagabi o pag-umaga
       const t = skyTime(), toNight = !(t >= DUSK && t < DAWN);
-      // Pag naka-stop time, diretso sa buong gabi o umaga
-      setTime(frozenAt === null ? (toNight ? DUSK : DAWN) : (toNight ? 230 : 5));
+      frozenAt = null; // pag pinalitan ang oras, patay na ang Always day
+      setTime(toNight ? DUSK : DAWN);
       const text = toNight ? 'Pinalitan ni Marvin ang oras: GUMAGABI na! 🌙' : 'Pinalitan ni Marvin ang oras: UMUUMAGA na! ☀️';
       for (const c of wss.clients) {
         if (c.readyState !== 1 || !players.has(c.id)) continue;
@@ -156,10 +158,16 @@ wss.on('connection', ws => {
         sendPlayers(modsMessage());
         text = farSound ? 'Rinig na ang music kahit malayo 📻' : 'Hihina na ulit ang music pag malayo 🔉';
       } else if (m.key === 'freeze') {
-        if (frozenAt === null) frozenAt = skyTime();
+        // on = laging umaga, off = balik sa kusang pag-ikot ng araw at gabi
+        if (frozenAt === null) frozenAt = 5;
         else { skyStart = Date.now() - frozenAt * 1000; frozenAt = null; }
         sendPlayers(skyMessage());
-        text = frozenAt === null ? 'Umaandar na ulit ang oras ▶️' : 'Naka-stop ang oras ⏸️';
+        text = frozenAt === null ? 'Umiikot na ulit ang araw at gabi ▶️' : 'Laging umaga na ☀️';
+      } else if (m.key === 'noping') {
+        noPing = !noPing;
+        if (noPing) for (const q of players.values()) delete q.ping;
+        for (const c of wss.clients) if (c.readyState === 1) c.send(modsMessage());
+        text = noPing ? 'Naka-off na ang ping 📵' : 'Naka-on na ulit ang ping 📶';
       } else return;
       ws.lastMod = Date.now();
       return sendPlayers(JSON.stringify({ type: 'event', text }));
@@ -218,7 +226,7 @@ wss.on('connection', ws => {
       return announce(`${p.name} natapos ang obby sa ${m.time.toFixed(1)}s 🏆`, id);
     }
     // Ping ng bawat player, kasama sa state para makita ng iba
-    if (p && m?.type === 'myping' && Number.isFinite(m.ms)) return void (p.ping = Math.min(9999, Math.max(0, Math.round(m.ms))));
+    if (p && m?.type === 'myping' && !noPing && Number.isFinite(m.ms)) return void (p.ping = Math.min(9999, Math.max(0, Math.round(m.ms))));
     if (p && m?.type === 'leave') return leave(id);
     if (p && m?.type === 'emote' && ['hi', 'point', 'dance', 'lol'].includes(m.emote)) {
       if (Date.now() - (ws.lastEmote || 0) < 1000) return;

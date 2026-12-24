@@ -1221,7 +1221,6 @@ player.rotation.order = 'YXZ';
 
 // ----- Mesa ng UTP cable at ang item na UTP na may RJ45 -----
 let haveCable = false, cableOn = false;
-try { haveCable = localStorage.getItem('utp') === '1'; } catch {}
 solids.push([BENCH.x, BENCH.z, BENCH.halfW, BENCH.halfD]);
 const bench = createBench({
   scene, camera, beep, sign: nameTag('🔌 CABLE TABLE', '#2563eb'),
@@ -1235,7 +1234,6 @@ const bench = createBench({
   onClose() { camera.fov = baseFov; camera.updateProjectionMatrix(); },
   onDone() {
     haveCable = cableOn = true;
-    try { localStorage.setItem('utp', '1'); } catch {}
     toast('Nakuha mo: UTP cable na may RJ45! (6 para itago o ilabas)');
   }
 });
@@ -1665,23 +1663,44 @@ function stepNight(dt) {
   at.needsUpdate = true;
   flyGeo.setDrawRange(0, count);
 }
-// Blocky sun and moon; they ride with the sky so they always stay far away
-function skyBody(color, glow, craters = []) {
-  const g = new THREE.Group(), parts = [];
-  const add = (obj, opacity) => { obj.userData.opacity = opacity; parts.push(obj); g.add(obj); };
-  const paint = c => new THREE.MeshBasicMaterial({ color: c, transparent: true, fog: false });
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial(glowPaint(glow)));
-  halo.scale.set(48, 48, 1); add(halo, 0.8);
-  add(new THREE.Mesh(new THREE.BoxGeometry(13, 13, 1), paint(color)), 1);
-  for (const [x, y, s] of craters) {
-    const c = new THREE.Mesh(new THREE.BoxGeometry(s, s, 0.4), paint('#b9c3dc'));
-    c.position.set(x, y, 0.8); add(c, 1);
-  }
-  sky.add(g);
-  return { g, parts };
+// Pixel-art na araw at buwan; sumasabay sa langit para laging malayo
+function pixelArt(shade) { // 32x32, ang shade(dx, dy, layo) ang nagbibigay ng kulay
+  const t = canvasTexture(32, 32, g => {
+    for (let x = 0; x < 32; x++) for (let y = 0; y < 32; y++) {
+      const dx = x - 15.5, dy = y - 15.5, c = shade(dx, dy, Math.hypot(dx, dy), x, y);
+      if (c) { g.fillStyle = c; g.fillRect(x, y, 1, 1); }
+    }
+  });
+  t.magFilter = THREE.NearestFilter;
+  return t;
 }
-const sunBody = skyBody('#ffe45c', '#ffb43c');
-const moonBody = skyBody('#eef2ff', '#8fa8ff', [[-3, 2, 3], [2.5, -2.5, 2.5], [3, 3, 1.6]]);
+const sunFace = pixelArt((dx, dy, r) => r > 15 ? null : r > 13 ? '#ff9f1c' : r > 10.5 ? '#ffc22e' : Math.hypot(dx + 3, dy + 3) < 6 ? '#fffbd1' : '#ffe45c');
+const sunRays = pixelArt((dx, dy, r) => r > 9 && r < 16 && Math.cos(Math.atan2(dy, dx) * 10) > 0.72 - (16 - r) * 0.06 ? (r < 12.5 ? '#ffd23f' : '#ffab2e') : null);
+const craters = [[-6, -5, 3.6], [5, 4, 4.4], [6, -7, 2.2], [-5, 7, 2.6], [1, -1, 1.5]];
+const moonFace = pixelArt((dx, dy, r, x, y) => {
+  if (r > 15) return null;
+  for (const [cx, cy, s] of craters) {
+    const d = Math.hypot(dx - cx, dy - cy);
+    if (d < s) return dx - cx + dy - cy < -s * 0.3 ? '#97a3c4' : '#b4bed9'; // lilim sa loob ng butas
+    if (d < s + 1.1 && dx - cx + dy - cy > 0) return '#ffffff'; // kislap sa gilid
+  }
+  if (dx * 0.7 + dy * 0.7 > 8 || r > 13.8) return '#c3cce6';
+  return (x * 7 + y * 13) % 11 === 0 ? '#dbe2f5' : '#eef2ff';
+});
+function skyBody(glow, layers) {
+  const g = new THREE.Group(), parts = [], meshes = [];
+  const add = (obj, opacity) => { obj.userData.opacity = opacity; parts.push(obj); g.add(obj); };
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial(glowPaint(glow)));
+  halo.scale.set(52, 52, 1); add(halo, 0.8);
+  layers.forEach(([map, size], i) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, fog: false }));
+    m.position.z = 0.3 + i * 0.3; add(m, 1); meshes.push(m);
+  });
+  sky.add(g);
+  return { g, parts, meshes };
+}
+const sunBody = skyBody('#ffb43c', [[sunRays, 26], [sunFace, 14]]);
+const moonBody = skyBody('#8fa8ff', [[moonFace, 15]]);
 function placeBody(body, angle, shown) {
   // angle 0 = high in the sky; it travels left to right in front of the starting view
   body.g.position.set(Math.sin(angle) * 110 - 25, Math.cos(angle) * 55 - 33, -130);
@@ -1726,6 +1745,7 @@ function paintSky() {
   const sunPath = ((t - DAWN + CYCLE) % CYCLE) / (NIGHT - DAWN + CYCLE);
   const moonPath = ((t - DUSK + CYCLE) % CYCLE) / (CYCLE - DUSK + 60);
   placeBody(sunBody, mix(-1.3, 1.6, sunPath), 1 - THREE.MathUtils.smoothstep(k, 0.4, 0.75));
+  sunBody.meshes[0].rotation.z = performance.now() / 9000; // mabagal na ikot ng sinag
   placeBody(moonBody, mix(-1.3, 1.6, moonPath), THREE.MathUtils.smoothstep(k, 0.25, 0.6));
 }
 function stepSky() {
@@ -1735,12 +1755,13 @@ function stepSky() {
   if (dark !== night) {
     night = dark; nightTime = 0;
   }
-  setSwitch(nightBtn, t >= DUSK && t < DAWN); // bukas agad pagpindot, kahit unti-unti pa ang pagdilim
+  const label = t >= DUSK && t < DAWN ? '☀️ Umaga' : '🌙 Gabi'; // ang susunod na mangyayari pag pinindot
+  if (nightBtn.textContent !== label) nightBtn.textContent = label;
   paintSky();
 }
 function setSky(at, frozen) {
   skyStart = performance.now() - at * 1000; skyFrozen = frozen ? at : null;
-  setSwitch(freezeBtn, frozen);
+  setSwitch(freezeBtn, frozen && !(at >= DUSK && at < DAWN));
   stepSky();
 }
 paintSky();
@@ -1750,15 +1771,19 @@ modBtn.setAttribute('aria-label', 'Mod menu');
 modMenu.id = 'modMenu'; modMenu.hidden = modBtn.hidden = true;
 const freezeBtn = document.createElement('button'), farBtn = document.createElement('button');
 freezeBtn.type = farBtn.type = 'button';
-for (const [button, label] of [[nightBtn, '🌙 Gabi'], [freezeBtn, '⏸️ Stop time'], [farBtn, '📻 Rinig kahit malayo']]) {
+for (const [button, label] of [[freezeBtn, '☀️ Always day'], [farBtn, '📻 Rinig kahit malayo']]) {
   button.textContent = label; button.className = 'switch';
   button.setAttribute('role', 'switch'); button.setAttribute('aria-checked', 'false');
 }
+nightBtn.textContent = '🌙 Gabi';
+const noPingBtn = document.createElement('button');
+noPingBtn.type = 'button'; noPingBtn.textContent = '📵 Turn off ping'; noPingBtn.className = 'switch';
+noPingBtn.setAttribute('role', 'switch'); noPingBtn.setAttribute('aria-checked', 'false');
 const pingTagBtn = document.createElement('button');
 pingTagBtn.type = 'button'; pingTagBtn.textContent = '📶 Show ping'; pingTagBtn.className = 'switch';
 pingTagBtn.setAttribute('role', 'switch');
-modMenu.append('Mod Menu', nightBtn, freezeBtn, farBtn, pingTagBtn);
-for (const [button, key] of [[freezeBtn, 'freeze'], [farBtn, 'far']])
+modMenu.append('Mod Menu', nightBtn, freezeBtn, farBtn, pingTagBtn, noPingBtn);
+for (const [button, key] of [[freezeBtn, 'freeze'], [farBtn, 'far'], [noPingBtn, 'noping']])
   tap(button, () => { bounce(button, 0); send({ type: 'mod', key }); });
 document.body.append(modBtn, modMenu);
 const bounce = (el, turn) => el.animate([{ scale: 1 }, { scale: 0.8, rotate: `${turn / 2}deg` }, { scale: 1.12 }, { scale: 1, rotate: `${turn}deg` }], { duration: 400, easing: 'ease-out' });
@@ -1777,7 +1802,7 @@ $('corner').prepend(friendsBtn);
 document.body.append(friendsList);
 let watching = null, friendsKey = '';
 // "Show ping" sa menu: nasa friends list. "Show ping" sa mod menu: nasa taas ng pangalan.
-let pingInList = false, pingTags = false;
+let pingInList = false, pingTags = false, pingOff = false;
 try { pingInList = localStorage.getItem('pingInList') === '1'; pingTags = localStorage.getItem('pingTags') === '1'; } catch {}
 const pingColor = ms => ms < 100 ? '#15803d' : ms < 200 ? '#a16207' : '#b91c1c';
 function refreshFriends() {
@@ -1803,13 +1828,13 @@ function refreshFriends() {
 function labelPings() {
   for (const b of friendsList.querySelectorAll('[data-player]')) {
     const ms = others.get(Number(b.dataset.player))?.t.ping, small = b.lastElementChild;
-    const text = pingInList ? `  📶 ${ms ?? '--'} ms` : '';
+    const text = pingInList && !pingOff ? `  📶 ${ms ?? '--'} ms` : '';
     if (small.textContent !== text) small.textContent = text;
     small.style.color = ms === undefined ? '#6b7280' : pingColor(ms);
   }
 }
 function updatePingTags() {
-  const on = pingTags && myName.toLowerCase() === 'marvin';
+  const on = pingTags && !pingOff && myName.toLowerCase() === 'marvin';
   for (const o of others.values()) {
     const ms = on ? o.t.ping : undefined;
     if (ms === o.pingShown) continue;
@@ -1907,6 +1932,7 @@ function connect() {
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.type === 'pong') {
+      if (pingOff) return;
       const ms = Math.round(performance.now() - m.t);
       if (joined) send({ type: 'myping', ms });
       return showPing(ms);
@@ -1914,6 +1940,9 @@ function connect() {
     if (m.type === 'mods') {
       farSound = m.far; volumeSent = 0;
       setSwitch(farBtn, farSound);
+      pingOff = !!m.noPing; setSwitch(noPingBtn, pingOff); pingLabel.hidden = pingOff;
+      if (pingOff) { showPing(null); for (const o of others.values()) delete o.t.ping; }
+      labelPings(); updatePingTags();
       return;
     }
     if (m.type === 'names') return markTaken(m.names);
@@ -1969,7 +1998,7 @@ function showPing(ms) {
   pingLabel.style.color = ms === null ? '#9ca3af' : ms < 100 ? '#4ade80' : ms < 200 ? '#facc15' : '#f87171';
 }
 showPing(null);
-setInterval(() => send({ type: 'ping', t: performance.now() }), 2000);
+setInterval(() => pingOff || send({ type: 'ping', t: performance.now() }), 2000);
 const isTaken = name => taken.includes(name.toLowerCase());
 function replay(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 function ask(name) {
@@ -1996,7 +2025,7 @@ function enter(name) {
 }
 function backToLobby() {
   plankOn = false; seat = null; buildBar.hidden = removeBtn.hidden = true; ghost.visible = false; pickPlank(null); act.hidden = true; hotbar.hidden = true; dropBtn.hidden = true;
-  joined = false; myName = ''; pending = ''; myColor = ''; myTag = null;
+  joined = false; haveCable = cableOn = false; myName = ''; pending = ''; myColor = ''; myTag = null;
   player.remove(...player.children.filter(c => c.isSprite));
   Object.assign(myAnim, newAnim());
   for (const o of others.values()) scene.remove(o.body);
