@@ -55,9 +55,34 @@ function box(w, h, d, color, x, y, z, parent = scene) {
 
 // ----- Floating grass island -----
 const blocks = [{ mesh: box(80, 1, 80, '#ffffff', 0, -0.5, 0), w: 80, d: 80 }];
-const grass = speckle(['#79c850', '#72c04a', '#80cf57', '#6cb944'], 64);
+// Grass is painted once when the game opens: soft light and dark patches, pixel grain, then tiny blades.
+// One tile covers GRASS_TILE units (16 pixels per block) and wraps at the edges so there are no seams.
+const GRASS_TILE = 16;
+const grass = canvasTexture(256, 256, g => {
+  const lattice = n => {
+    const v = Array.from({ length: n * n }, Math.random), at = (x, y) => v[(y % n) * n + (x % n)];
+    return (x, y) => {
+      const fx = x * n / 256, fy = y * n / 256, ix = Math.floor(fx), iy = Math.floor(fy);
+      const ease = t => t * t * (3 - 2 * t), u = ease(fx - ix), w = ease(fy - iy);
+      return (at(ix, iy) * (1 - u) + at(ix + 1, iy) * u) * (1 - w) + (at(ix, iy + 1) * (1 - u) + at(ix + 1, iy + 1) * u) * w;
+    };
+  };
+  const broad = lattice(5), fine = lattice(20);
+  const shades = ['#5fa83a', '#67b23f', '#70bc45', '#79c54b', '#84ce53', '#90d65c'];
+  const dot = (x, y, color) => { g.fillStyle = color; g.fillRect(x & 255, y & 255, 1, 1); };
+  for (let x = 0; x < 256; x++) for (let y = 0; y < 256; y++) {
+    const tone = broad(x, y) * 0.5 + fine(x, y) * 0.25 + Math.random() * 0.35;
+    dot(x, y, shades[Math.max(0, Math.min(5, Math.floor((tone - 0.24) * 10)))]);
+  }
+  for (let i = 0; i < 2600; i++) { // blades: dark root, bright tip
+    const x = Math.floor(Math.random() * 256), y = Math.floor(Math.random() * 256), lean = Math.floor(Math.random() * 3) - 1;
+    dot(x, y + 2, '#4f9431'); dot(x, y + 1, '#68b53e'); dot(x + lean, y, Math.random() < 0.3 ? '#b4e872' : '#9bdc62');
+  }
+});
+grass.magFilter = THREE.NearestFilter;
+grass.anisotropy = 8; // stays sharp when seen at a low angle
 grass.wrapS = grass.wrapT = THREE.RepeatWrapping;
-grass.repeat.set(2.5, 2.5);
+grass.repeat.set(80 / GRASS_TILE, 80 / GRASS_TILE);
 const turf = new THREE.MeshLambertMaterial({ map: grass });
 const soil = new THREE.MeshLambertMaterial({ color: '#9b6b43', map: grain });
 blocks[0].mesh.material = [soil, soil, turf, soil, soil, soil];
@@ -86,28 +111,79 @@ function scatter(count, w, h, color, lift) {
   m.receiveShadow = true;
   scene.add(m);
 }
-scatter(700, 0.12, 0.3, '#5aab38', 0.15);
+// Tufts: each is a few thin blades of different heights and greens, leaning outward
+{
+  const blades = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 1, 0.07).translate(0, 0.5, 0), new THREE.MeshLambertMaterial(), 900 * 4);
+  const greens = ['#4e9a30', '#5fae3a', '#74c146', '#8fd156'].map(c => new THREE.Color(c));
+  for (let t = 0, n = 0; t < 900; t++) {
+    let x, z;
+    do { x = Math.random() * 76 - 38; z = Math.random() * 76 - 38; }
+    while ((Math.abs(x) < 9 && z > -18 && z < 9) || (x > -23 && x < -3.4 && z > 6 && z < 16.5));
+    for (let k = 0; k < 4; k++, n++) {
+      const turn = k * Math.PI / 2 + Math.random(), tall = 0.16 + Math.random() * 0.24;
+      spot.position.set(x + Math.cos(turn) * 0.09, 0, z + Math.sin(turn) * 0.09);
+      spot.rotation.set(Math.sin(turn) * 0.3, 0, -Math.cos(turn) * 0.3);
+      spot.scale.set(1, tall, 1); spot.updateMatrix();
+      blades.setMatrixAt(n, spot.matrix);
+      blades.setColorAt(n, greens[Math.floor(Math.random() * greens.length)]);
+    }
+  }
+  spot.rotation.set(0, 0, 0); spot.scale.set(1, 1, 1);
+  blades.receiveShadow = true;
+  scene.add(blades);
+}
 for (const color of ['#ffffff', '#ffd23f', '#ff6b8b', '#9d7bff']) scatter(45, 0.24, 0.2, color, 0.26);
+
+// ----- Pixel textures ng bahay at puno (maputi, para ang kulay ng block ang lumabas) -----
+function pixels(shade) {
+  const t = canvasTexture(16, 16, g => {
+    for (let x = 0; x < 16; x++) for (let y = 0; y < 16; y++) {
+      const v = Math.round(Math.min(255, shade(x, y) + Math.random() * 14 - 7));
+      g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, y, 1, 1);
+    }
+  });
+  t.magFilter = THREE.NearestFilter; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+const siding = pixels((x, y) => y % 4 === 3 ? 205 : y % 4 === 0 ? 255 : 243);
+const shingles = pixels((x, y) => y % 4 === 3 ? 165 : (x + (y >> 2) * 3) % 6 === 0 ? 190 : 225 + (y % 4) * 12);
+const stone = pixels((x, y) => y % 8 === 7 || (x + (y >> 3) * 4) % 8 === 7 ? 150 : 232);
+const bark = pixels((x, y) => [255, 225, 180, 240, 205][(x + (y >> 3)) % 5]);
+const foliage = pixels(() => [255, 255, 232, 210, 165][Math.floor(Math.random() * 5)]);
+// ulit-ulitin ang texture ayon sa laki ng block para hindi banat
+function skin(m, map) {
+  const { width: w, height: h, depth: d } = m.geometry.parameters, uv = m.geometry.attributes.uv;
+  [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]].forEach(([u, v], f) => {
+    for (let i = f * 4; i < f * 4 + 4; i++) uv.setXY(i, uv.getX(i) * u, uv.getY(i) * v);
+  });
+  m.material.map = map;
+  return m;
+}
 
 // ----- Trees -----
 const crowns = [], leafGeo = new THREE.BoxGeometry(1, 1, 1);
-const leafPaint = new THREE.MeshLambertMaterial({ map: grain });
-const leafShades = ['#2f7d38', '#3f9e45', '#4cb151', '#66c45f', '#86d46a'].map(c => new THREE.Color(c));
+const leafPaint = new THREE.MeshLambertMaterial({ map: foliage });
+const leafShades = ['#2b7a39', '#37943f', '#4cad47', '#6fc24e', '#a3d95c'].map(c => new THREE.Color(c));
 function branch(from, to, thick) {
   const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to);
-  const m = box(thick, thick, a.distanceTo(b), '#7a4e33', 0, 0, 0);
+  const m = skin(box(thick, thick, a.distanceTo(b), '#7a4e33', 0, 0, 0), bark);
   m.position.copy(a).lerp(b, 0.5); m.lookAt(b);
 }
 // clumps are [x, y, z, radius] measured from the ground at the trunk
 function tree(x, z, height, clumps) {
-  box(0.95, height, 0.95, '#8a5a3b', x, height / 2, z);
-  box(0.7, 0.8, 0.7, '#7a4e33', x, height + 0.4, z);
+  skin(box(0.85, height, 0.85, '#8a5a3b', x, height / 2, z), bark);
+  skin(box(1.1, 0.5, 1.1, '#7a4e33', x, 0.25, z), bark);
+  skin(box(0.7, 0.8, 0.7, '#7a4e33', x, height + 0.4, z), bark);
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) // ugat
-    box(dx ? 0.55 : 0.4, 0.3, dz ? 0.55 : 0.4, '#7a4e33', x + dx * 0.6, 0.15, z + dz * 0.6);
-  for (let y = 0.5; y < height; y += 0.6) box(0.3, 0.1, 0.98, '#6b4229', x + (Math.random() - 0.5) * 0.5, y, z); // balat
+    skin(box(dx ? 0.6 : 0.36, 0.22, dz ? 0.6 : 0.36, '#7a4e33', x + dx * 0.75, 0.11, z + dz * 0.75), bark);
+  for (let i = 0; i < 14; i++) { // damo at bulaklak sa paanan
+    const a = i * 2.4, r = 0.9 + Math.random() * 0.8, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+    box(0.09, 0.22, 0.09, '#4f9e3a', px, 0.11, pz);
+    if (i % 3 === 0) box(0.18, 0.14, 0.18, ['#ffffff', '#ffd23f', '#ff8fc7'][i % 9 / 3], px, 0.27, pz);
+  }
   const crown = new THREE.Group(); crown.position.set(x, height, z); scene.add(crown);
   crowns.push(crown);
-  const each = 70, leaves = new THREE.InstancedMesh(leafGeo, leafPaint, clumps.length * each);
+  const each = 130, leaves = new THREE.InstancedMesh(leafGeo, leafPaint, clumps.length * each);
   clumps.forEach(([cx, cy, cz, r], k) => {
     if (cx || cz) branch([x, height - 0.3, z], [x + cx, cy, z + cz], 0.3);
     for (let i = 0; i < each; i++) {
@@ -115,12 +191,12 @@ function tree(x, z, height, clumps) {
       const up = 1 - 2 * (i + 0.5) / each, side = Math.sqrt(1 - up * up), a = i * 2.4;
       const reach = r * (0.75 + Math.random() * 0.25);
       spot.position.set(cx + Math.cos(a) * side * reach, cy - height + up * reach * 0.75, cz + Math.sin(a) * side * reach);
-      spot.rotation.set(0, Math.random() * 0.6, 0); spot.scale.setScalar(r * (0.3 + Math.random() * 0.14));
+      spot.rotation.set(0, Math.random() * 0.6, 0); spot.scale.setScalar(r * (0.24 + Math.random() * 0.12));
       spot.updateMatrix(); leaves.setMatrixAt(k * each + i, spot.matrix);
       const shade = Math.min(4, Math.max(0, Math.floor((up + 1) * 2 + Math.random())));
       leaves.setColorAt(k * each + i, leafShades[shade]);
     }
-    box(r, r * 0.8, r, '#3f9e45', cx, cy - height, cz, crown); // solid middle
+    skin(box(r * 1.1, r * 0.8, r * 1.1, '#358c3f', cx, cy - height, cz, crown), foliage); // solid middle
   });
   spot.rotation.set(0, 0, 0); spot.scale.setScalar(1);
   leaves.castShadow = leaves.receiveShadow = true;
@@ -137,7 +213,7 @@ const solids = [[TREE.x, TREE.z, TREE.half, TREE.half]]; // x, z, half width, ha
 const solid = (w, h, d, color, x, y, z) => { box(w, h, d, color, x, y, z); solids.push([x, z, w / 2, d / 2]); };
 // House: walls with see-through windows and a door that opens
 function wall(cx, cz, len, alongX, win) {
-  const part = (off, w, y, h) => box(alongX ? w : 0.3, h, alongX ? 0.3 : w, '#f3e3c3', cx + (alongX ? off : 0), y, cz + (alongX ? 0 : off));
+  const part = (off, w, y, h) => skin(box(alongX ? w : 0.3, h, alongX ? 0.3 : w, '#f6e2b8', cx + (alongX ? off : 0), y, cz + (alongX ? 0 : off)), siding);
   solids.push([cx, cz, alongX ? len / 2 : 0.15, alongX ? 0.15 : len / 2]);
   if (!win) return part(0, len, 1.8, 3.6);
   const side = (len - 1.4) / 2;
@@ -149,11 +225,45 @@ function wall(cx, cz, len, alongX, win) {
 wall(14.85, -5, 2.7, true, true); wall(19.15, -5, 2.7, true, true);
 wall(17, -11, 7, true, true);
 wall(13.65, -8, 5.7, false, true); wall(20.35, -8, 5.7, false, true);
-box(1.6, 1.2, 0.3, '#f3e3c3', 17, 3, -5); // above the door
-for (const [w, y] of [[8, 3.9], [6, 4.5], [4, 5.1], [2, 5.7]]) box(w, 0.6, 7, '#c0453b', 17, y, -8);
+skin(box(1.6, 1.2, 0.3, '#f6e2b8', 17, 3, -5), siding); // above the door
+for (const [w, y] of [[8, 3.9], [6, 4.5], [4, 5.1], [2, 5.7]]) {
+  skin(box(w, 0.6, 7, '#d24b40', 17, y, -8), shingles);
+  box(w + 0.1, 0.08, 7.1, '#8e2f2a', 17, y - 0.27, -8);
+}
+box(2.2, 0.14, 6.9, '#8e2f2a', 17, 6.05, -8); // tuktok ng bubong
+for (const z of [-4.48, -11.52]) // dingding sa tatsulok ng bubong
+  for (const [w, y, h] of [[6.4, 3.94, 0.52], [4.4, 4.5, 0.6], [2.4, 5.1, 0.6]]) skin(box(w, h, 0.04, '#f6e2b8', 17, y, z), siding);
+box(0.95, 0.95, 0.06, '#7a4a2b', 17, 4.55, -4.45); // bintana sa taas
+box(0.68, 0.68, 0.06, '#ffe08a', 17, 4.55, -4.43).material.emissive.set('#6b4a10');
+box(0.07, 0.68, 0.04, '#7a4a2b', 17, 4.55, -4.39); box(0.68, 0.07, 0.04, '#7a4a2b', 17, 4.55, -4.39);
+skin(box(0.7, 1.5, 0.7, '#b8624a', 18.7, 5.6, -9.6), stone); // chimney
+box(0.9, 0.18, 0.9, '#5b5f66', 18.7, 6.4, -9.6);
+// pundasyong bato, biga, at poste sa kanto
+for (const [w, d, x, z] of [[2.7, 0.4, 14.85, -5], [2.7, 0.4, 19.15, -5], [7, 0.4, 17, -11], [0.38, 5.7, 13.65, -8], [0.38, 5.7, 20.35, -8]])
+  skin(box(w, 0.36, d, '#a7abb3', x, 0.18, z), stone);
+for (const [w, d, x, z] of [[7, 0.38, 17, -5], [7, 0.38, 17, -11], [0.36, 5.7, 13.65, -8], [0.36, 5.7, 20.35, -8]])
+  box(w, 0.2, d, '#8a5a36', x, 3.5, z);
+for (const x of [13.65, 20.35]) for (const z of [-5, -11]) skin(box(0.44, 3.62, 0.44, '#8a5a36', x, 1.81, z), bark);
+box(2, 0.08, 0.6, '#b9bcc2', 17, 0.04, -4.58); // baitang sa pinto
+// shutters at paso ng bulaklak sa bawat bintana: [x, z, pahalang, palabas]
+for (const [cx, cz, alongX, out] of [[14.85, -5, true, 1], [19.15, -5, true, 1], [17, -11, true, -1], [13.65, -8, false, -1], [20.35, -8, false, 1]]) {
+  const put = (off, depth, y, w, h, d, color) =>
+    box(alongX ? w : d, h, alongX ? d : w, color, cx + (alongX ? off : depth * out), y, cz + (alongX ? depth * out : off));
+  for (const k of [-1, 1]) {
+    put(k * 0.73, 0, 1.8, 0.1, 1.45, 0.36, '#7a4a2b'); // hamba
+    put(k * 0.99, 0.19, 1.8, 0.4, 1.4, 0.08, '#2f8f83');
+    for (const y of [1.35, 1.8, 2.25]) put(k * 0.99, 0.24, y, 0.32, 0.07, 0.04, '#1f6b62');
+  }
+  put(0, 0.29, 0.93, 1.45, 0.22, 0.24, '#8a5a36');
+  for (let i = 0; i < 7; i++) {
+    put(-0.6 + i * 0.2, 0.29, 1.08, 0.17, 0.12, 0.18, '#3f9e45');
+    put(-0.6 + i * 0.2, 0.31, 1.18, 0.11, 0.11, 0.11, ['#ff4d6d', '#ffd23f', '#ffffff'][i % 3]);
+  }
+}
 flat(6.6, 5.6, '#b98a58', 17, -8, 0.04);
 const door = new THREE.Group(); door.position.set(16.2, 0, -5); scene.add(door);
-box(1.6, 2.4, 0.15, '#7a4a2b', 0.8, 1.2, 0, door);
+skin(box(1.6, 2.4, 0.15, '#8d5530', 0.8, 1.2, 0, door), bark);
+for (const x of [0.45, 1.05]) for (const y of [0.65, 1.7]) box(0.42, 0.8, 0.19, '#6e4024', x, y, 0, door);
 box(0.15, 0.15, 0.3, '#ffc93c', 1.35, 1.2, 0, door);
 const doorSolid = [17, -5, 0.8, 0.15];
 // Collision for the door panel once it has swung inward, so nobody walks through it
@@ -311,7 +421,8 @@ for (const y of [-0.65, -0.35, -0.05]) box(0.1, 0.08, 0.8, '#cfd8dc', -12.15, y,
 // Dig the pool: the ground becomes four pieces around a hole, plus a tiled floor and walls
 scene.remove(blocks[0].mesh); blocks.length = 0;
 for (const [w, d, x, z] of [[80, 47, 0, -16.5], [80, 25, 0, 27.5], [18, 8, -31, 11], [52, 8, 14, 11]]) {
-  const map = grass.clone(); map.repeat.set(w / 32, d / 32); map.needsUpdate = true;
+  const map = grass.clone(); map.repeat.set(w / GRASS_TILE, d / GRASS_TILE); map.needsUpdate = true;
+  map.offset.set((x - w / 2) / GRASS_TILE, -(z + d / 2) / GRASS_TILE); // the four pieces line up
   const mesh = box(w, 1, d, '#ffffff', x, -0.5, z);
   mesh.material = [soil, soil, new THREE.MeshLambertMaterial({ map }), soil, soil, soil];
   mesh.castShadow = false;
@@ -1586,8 +1697,9 @@ const goldSun = new THREE.Color('#ffb357'), goldAir = new THREE.Color('#ffd3a0')
 const mix = THREE.MathUtils.lerp;
 // Dapat tugma sa server.js
 const CYCLE = 360, DUSK = 150, NIGHT = 210, DAWN = 300;
-let skyStart = performance.now(), dayMix = 0; // 0 = umaga, 1 = gabi
-const skyTime = () => ((performance.now() - skyStart) / 1000) % CYCLE;
+let skyStart = performance.now(), skyFrozen = null, dayMix = 0; // 0 = umaga, 1 = gabi
+const skyTime = () => skyFrozen ?? ((performance.now() - skyStart) / 1000) % CYCLE;
+function setSwitch(button, on) { button.setAttribute('aria-checked', String(!!on)); }
 function paintSky() {
   const k = THREE.MathUtils.smoothstep(dayMix, 0, 1);
   const dusk = Math.sin(k * Math.PI) * 0.6; // warm glow halfway through
@@ -1622,18 +1734,32 @@ function stepSky() {
   const dark = dayMix > 0.5;
   if (dark !== night) {
     night = dark; nightTime = 0;
-    nightBtn.textContent = dark ? '☀️ Pag-umagahin na' : '🌙 Pagabihin na';
   }
+  setSwitch(nightBtn, t >= DUSK && t < DAWN); // bukas agad pagpindot, kahit unti-unti pa ang pagdilim
   paintSky();
 }
-function setSky(at) { skyStart = performance.now() - at * 1000; stepSky(); }
+function setSky(at, frozen) {
+  skyStart = performance.now() - at * 1000; skyFrozen = frozen ? at : null;
+  setSwitch(freezeBtn, frozen);
+  stepSky();
+}
 paintSky();
 const modBtn = document.createElement('button'), modMenu = document.createElement('div'), nightBtn = document.createElement('button');
 modBtn.id = 'modBtn'; modBtn.type = nightBtn.type = 'button'; modBtn.textContent = '🛠️';
 modBtn.setAttribute('aria-label', 'Mod menu');
 modMenu.id = 'modMenu'; modMenu.hidden = modBtn.hidden = true;
-nightBtn.textContent = '🌙 Pagabihin na';
-modMenu.append('Mod Menu', nightBtn);
+const freezeBtn = document.createElement('button'), farBtn = document.createElement('button');
+freezeBtn.type = farBtn.type = 'button';
+for (const [button, label] of [[nightBtn, '🌙 Gabi'], [freezeBtn, '⏸️ Stop time'], [farBtn, '📻 Rinig kahit malayo']]) {
+  button.textContent = label; button.className = 'switch';
+  button.setAttribute('role', 'switch'); button.setAttribute('aria-checked', 'false');
+}
+const pingTagBtn = document.createElement('button');
+pingTagBtn.type = 'button'; pingTagBtn.textContent = '📶 Show ping'; pingTagBtn.className = 'switch';
+pingTagBtn.setAttribute('role', 'switch');
+modMenu.append('Mod Menu', nightBtn, freezeBtn, farBtn, pingTagBtn);
+for (const [button, key] of [[freezeBtn, 'freeze'], [farBtn, 'far']])
+  tap(button, () => { bounce(button, 0); send({ type: 'mod', key }); });
 document.body.append(modBtn, modMenu);
 const bounce = (el, turn) => el.animate([{ scale: 1 }, { scale: 0.8, rotate: `${turn / 2}deg` }, { scale: 1.12 }, { scale: 1, rotate: `${turn}deg` }], { duration: 400, easing: 'ease-out' });
 tap(modBtn, () => { bounce(modBtn, 360); modMenu.hidden = !modMenu.hidden; });
@@ -1650,22 +1776,50 @@ friendsList.id = 'friendsList'; friendsList.hidden = true;
 $('corner').prepend(friendsBtn);
 document.body.append(friendsList);
 let watching = null, friendsKey = '';
+// "Show ping" sa menu: nasa friends list. "Show ping" sa mod menu: nasa taas ng pangalan.
+let pingInList = false, pingTags = false;
+try { pingInList = localStorage.getItem('pingInList') === '1'; pingTags = localStorage.getItem('pingTags') === '1'; } catch {}
+const pingColor = ms => ms < 100 ? '#15803d' : ms < 200 ? '#a16207' : '#b91c1c';
 function refreshFriends() {
   if (!joined) { friendsList.hidden = true; watching = null; }
   if (watching !== null && !others.has(watching)) watching = null;
   if (friendsList.hidden) { friendsKey = ''; return; }
   const key = JSON.stringify([watching, [...others].map(([id, o]) => [id, o.t.name])]);
-  if (key === friendsKey) return; // rebuild only when something changed
+  if (key === friendsKey) return labelPings(); // rebuild only when something changed
   friendsKey = key;
   friendsList.textContent = others.size ? 'Mga kasama mo' : 'Wala pang ibang player';
   const row = (text, id) => {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = text;
     b.addEventListener('click', () => { watching = id; friendsList.hidden = true; });
+    if (id !== null) { b.dataset.player = id; b.append(document.createElement('small')); }
     friendsList.append(b);
   };
   for (const [id, o] of others) row(`${id === watching ? '✅' : '👁'} ${o.t.name}`, id);
   if (watching !== null) row('↩ Balik sa akin', null);
+  labelPings();
+}
+// Numero lang ang pinapalitan para hindi nawawala ang button habang pinipindot
+function labelPings() {
+  for (const b of friendsList.querySelectorAll('[data-player]')) {
+    const ms = others.get(Number(b.dataset.player))?.t.ping, small = b.lastElementChild;
+    const text = pingInList ? `  📶 ${ms ?? '--'} ms` : '';
+    if (small.textContent !== text) small.textContent = text;
+    small.style.color = ms === undefined ? '#6b7280' : pingColor(ms);
+  }
+}
+function updatePingTags() {
+  const on = pingTags && myName.toLowerCase() === 'marvin';
+  for (const o of others.values()) {
+    const ms = on ? o.t.ping : undefined;
+    if (ms === o.pingShown) continue;
+    if (o.pingTag) { o.body.remove(o.pingTag); o.pingTag.material.map.dispose(); o.pingTag.material.dispose(); o.pingTag = null; }
+    o.pingShown = ms;
+    if (ms === undefined) continue;
+    o.pingTag = nameTag(`📶 ${ms} ms`, pingColor(ms));
+    o.pingTag.scale.multiplyScalar(0.75); o.pingTag.position.y = 3.2;
+    o.body.add(o.pingTag);
+  }
 }
 tap(friendsBtn, () => { friendsList.hidden = !friendsList.hidden; });
 function shopSign() {
@@ -1686,6 +1840,35 @@ function nameTag(text, color = '#14213d') {
   s.scale.set(2, 0.5, 1); s.position.y = 2.7;
   return s;
 }
+let showNames = true;
+try { showNames = localStorage.getItem('showNames') !== '0'; } catch {}
+function playerTag(name, color) {
+  const tag = nameTag(name, color);
+  tag.userData.playerName = true; tag.visible = showNames;
+  return tag;
+}
+function applyNames() {
+  setSwitch($('namesBtn'), showNames);
+  scene.traverse(o => { if (o.userData.playerName) o.visible = showNames; });
+}
+$('namesBtn').addEventListener('click', () => {
+  showNames = !showNames;
+  try { localStorage.setItem('showNames', showNames ? '1' : '0'); } catch {}
+  applyNames();
+});
+applyNames();
+setSwitch(pingTagBtn, pingTags);
+setSwitch($('pingBtn'), pingInList);
+tap(pingTagBtn, () => {
+  pingTags = !pingTags;
+  try { localStorage.setItem('pingTags', pingTags ? '1' : '0'); } catch {}
+  setSwitch(pingTagBtn, pingTags); updatePingTags();
+});
+$('pingBtn').addEventListener('click', () => {
+  pingInList = !pingInList;
+  try { localStorage.setItem('pingInList', pingInList ? '1' : '0'); } catch {}
+  setSwitch($('pingBtn'), pingInList);
+});
 // Sariling blocky na mukhang tumatawa, may "HAHA"
 function laughFace() {
   const c = document.createElement('canvas'); c.width = c.height = 256;
@@ -1708,7 +1891,7 @@ function addOther(p) {
   body.children[0].material = shirt.material.clone();
   body.children[0].material.color.set(p.color);
   body.traverse(o => { if (o.userData.shirt) o.material = body.children[0].material; });
-  body.add(nameTag(p.name, p.color));
+  body.add(playerTag(p.name, p.color));
   body.visible = true;
   body.position.set(p.x, p.y, p.z);
   scene.add(body);
@@ -1723,13 +1906,23 @@ function connect() {
   };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
+    if (m.type === 'pong') {
+      const ms = Math.round(performance.now() - m.t);
+      if (joined) send({ type: 'myping', ms });
+      return showPing(ms);
+    }
+    if (m.type === 'mods') {
+      farSound = m.far; volumeSent = 0;
+      setSwitch(farBtn, farSound);
+      return;
+    }
     if (m.type === 'names') return markTaken(m.names);
     if (m.type === 'joined') return enter(m.name);
     if (m.type === 'denied') return denied(m.name);
     if (m.type === 'event') return toast(m.text);
     if (m.type === 'emote') return joined && playEmote(m.id, m.emote);
     if (m.type === 'video') return setVideo(m);
-    if (m.type === 'sky') return setSky(m.at);
+    if (m.type === 'sky') return setSky(m.at, m.frozen);
     if (m.type === 'door') return doorForce = m.force;
     if (m.type === 'basket') return basket = m;
     if (m.type === 'planks') return setPlanks(m.list);
@@ -1749,7 +1942,7 @@ function connect() {
         if (myColor !== p.color) {
           myColor = p.color;
           if (myTag) player.remove(myTag);
-          player.add(myTag = nameTag(myName, myColor));
+          player.add(myTag = playerTag(myName, myColor));
         }
         continue; }
       seen.add(p.id);
@@ -1759,13 +1952,24 @@ function connect() {
     }
     for (const id of peers.keys()) if (!seen.has(id)) dropPeer(id);
     for (const [id, o] of others) if (!seen.has(id)) { scene.remove(o.body); others.delete(id); }
+    updatePingTags();
   };
-  ws.onclose = () => { dropPeers(); msg.textContent = 'Nawala ang koneksyon. Kumokonekta ulit...'; msg.hidden = false; setTimeout(connect, 2000); };
+  ws.onclose = () => { showPing(null); dropPeers(); msg.textContent = 'Nawala ang koneksyon. Kumokonekta ulit...'; msg.hidden = false; setTimeout(connect, 2000); };
 }
 const NAMES = ['Marvin', 'Jaymart', 'Lhyra', 'Aubrey', 'Trixie', 'Andrea', 'Alfred', 'Ernie', 'Paul', 'Khiester'];
 const login = $('login'), chat = $('chat'), say = $('say'), own = $('own'), note = $('note'),
   toggle = $('toggle'), dot = $('dot'), bar = $('bar'), mic = $('mic'), speaker = $('speaker');
 const send = m => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
+// Ping indicator sa taas-kaliwa
+const pingLabel = document.createElement('span'), hudText = document.createElement('span');
+pingLabel.style.marginRight = '10px';
+hud.replaceChildren(pingLabel, hudText);
+function showPing(ms) {
+  pingLabel.textContent = `📶 ${ms ?? '--'} ms`;
+  pingLabel.style.color = ms === null ? '#9ca3af' : ms < 100 ? '#4ade80' : ms < 200 ? '#facc15' : '#f87171';
+}
+showPing(null);
+setInterval(() => send({ type: 'ping', t: performance.now() }), 2000);
 const isTaken = name => taken.includes(name.toLowerCase());
 function replay(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 function ask(name) {
@@ -2035,7 +2239,7 @@ function setVideo(v) {
 const NEAR_SOUND = 8, FAR_SOUND = 30, MIN_VOLUME = 5;
 // Hindi pinapayagan ng iPhone/iPad na hinaan ang video, kaya pina-mute na lang pag malayo
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-let volumeSent = 0, tvMuted = false;
+let volumeSent = 0, tvMuted = false, farSound = false;
 // Volume mula sa menu (0 hanggang 1), naaalala sa device
 function savedVolume(key) {
   try { const v = localStorage.getItem(key); if (v !== null) return THREE.MathUtils.clamp(Number(v) || 0, 0, 100) / 100; } catch {}
@@ -2065,10 +2269,10 @@ function updateVolume() {
   if (!videoOn || performance.now() - volumeSent < 250) return;
   volumeSent = performance.now();
   const away = Math.hypot(pos.x, pos.z - SCREEN.z);
-  const loud = 1 - THREE.MathUtils.clamp((away - NEAR_SOUND) / (FAR_SOUND - NEAR_SOUND), 0, 1);
+  const loud = farSound ? 1 : 1 - THREE.MathUtils.clamp((away - NEAR_SOUND) / (FAR_SOUND - NEAR_SOUND), 0, 1);
   tvCommand('setVolume', 'setVolume', Math.round((MIN_VOLUME + (100 - MIN_VOLUME) * loud * loud) * musicVol));
   // Naka-mute pag 0% ang slider, o (sa iPhone/iPad) pag malayo
-  const quiet = musicVol === 0 || (isIOS && away > (tvMuted ? 20 : 22));
+  const quiet = musicVol === 0 || (isIOS && !farSound && away > (tvMuted ? 20 : 22));
   if (quiet) { tvMuted = true; tvCommand('mute', 'mute'); }
   else if (tvMuted) { tvMuted = false; tvCommand('unMute', 'unmute'); }
 }
@@ -2360,7 +2564,7 @@ function update(dt) {
   sun.target.position.copy(pos);
   modBtn.hidden = !joined || myName.toLowerCase() !== 'marvin';
   if (modBtn.hidden) modMenu.hidden = true;
-  hud.textContent = joined ? `${myName}  👥 ${others.size + 1}` : 'Ilagay ang pangalan';
+  hudText.textContent = joined ? `${myName}  👥 ${others.size + 1}` : 'Ilagay ang pangalan';
 }
 
 restart();

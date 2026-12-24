@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
 
+const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
+
 // Default TV picture. A saved public/tv.jpg wins; otherwise it is taken from this Imgur page.
 const TV_PAGE = 'https://imgur.com/a/ZRMZ1Ql';
 let tvLink = '';
@@ -22,12 +24,16 @@ async function findTvPicture() {
 
 const server = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
+  // three.js is not in the zip: the player's browser downloads it online when the game opens
+  if (url === '/three.js') {
+    res.writeHead(302, { Location: THREE_URL, 'Cache-Control': 'public, max-age=86400' });
+    return res.end();
+  }
   const files = {
     '/': 'public/index.html',
     '/game.js': 'public/game.js',
     '/cable.js': 'public/cable.js',
-    '/tv.jpg': 'public/tv.jpg',
-    '/three.js': 'node_modules/three/build/three.module.js'
+    '/tv.jpg': 'public/tv.jpg'
   };
   if (!Object.prototype.hasOwnProperty.call(files, url)) { res.writeHead(404); return res.end('Not found'); }
   try {
@@ -78,9 +84,12 @@ const pickColor = () => {
 // Umaga at gabi na kusang umiikot (segundo). Pareho ang oras ng lahat.
 // umaga 0-150, unti-unting gumagabi 150-210, gabi 210-300, unti-unting umuumaga 300-360
 const CYCLE = 360, DUSK = 150, DAWN = 300;
-let skyStart = Date.now();
-const skyTime = () => ((Date.now() - skyStart) / 1000) % CYCLE;
-const skyMessage = () => JSON.stringify({ type: 'sky', at: skyTime() });
+let skyStart = Date.now(), frozenAt = null; // may laman ang frozenAt pag naka-stop time
+const skyTime = () => frozenAt ?? ((Date.now() - skyStart) / 1000) % CYCLE;
+const skyMessage = () => JSON.stringify({ type: 'sky', at: skyTime(), frozen: frozenAt !== null });
+function setTime(at) { skyStart = Date.now() - at * 1000; if (frozenAt !== null) frozenAt = at; }
+let farSound = false; // true = buo ang music kahit malayo
+const modsMessage = () => JSON.stringify({ type: 'mods', far: farSound });
 // Ang pinto at basket ay pareho para sa lahat
 // null = awtomatiko; true/false = pinilit gamit ang E hanggang makaalis ang lahat sa pinto
 let doorForce = null;
@@ -104,6 +113,7 @@ wss.on('connection', ws => {
   ws.on('message', data => {
     let m;
     try { m = JSON.parse(data); } catch { return; }
+    if (m?.type === 'ping' && Number.isFinite(m.t)) return ws.send(JSON.stringify({ type: 'pong', t: m.t }));
     if (m?.type === 'join' && !players.has(id)) {
       const name = String(m.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 16);
       if (!name) return;
@@ -116,6 +126,7 @@ wss.on('connection', ws => {
       ws.send(basketMessage());
       ws.send(JSON.stringify({ type: 'planks', list: [...planks.values()] }));
       ws.send(skyMessage());
+      ws.send(modsMessage());
       sendNames();
       announce(`${name} sumali sa laro`, id);
       return;
@@ -125,8 +136,9 @@ wss.on('connection', ws => {
       if (Date.now() - (ws.lastNight || 0) < 1000) return;
       ws.lastNight = Date.now();
       // Pwede pa ring pabilisin ni Marvin: lalaktaw sa simula ng pagabi o pag-umaga
-      const t = skyTime(), toNight = t < DUSK + 30 || t >= DAWN + 30;
-      skyStart = Date.now() - (toNight ? DUSK : DAWN) * 1000;
+      const t = skyTime(), toNight = !(t >= DUSK && t < DAWN);
+      // Pag naka-stop time, diretso sa buong gabi o umaga
+      setTime(frozenAt === null ? (toNight ? DUSK : DAWN) : (toNight ? 230 : 5));
       const text = toNight ? 'Pinalitan ni Marvin ang oras: GUMAGABI na! 🌙' : 'Pinalitan ni Marvin ang oras: UMUUMAGA na! ☀️';
       for (const c of wss.clients) {
         if (c.readyState !== 1 || !players.has(c.id)) continue;
@@ -135,6 +147,22 @@ wss.on('connection', ws => {
         c.send(JSON.stringify({ type: 'event', text }));
       }
       return;
+    }
+    if (p && m?.type === 'mod' && p.name.toLowerCase() === 'marvin') {
+      if (Date.now() - (ws.lastMod || 0) < 500) return;
+      let text;
+      if (m.key === 'far') {
+        farSound = !farSound;
+        sendPlayers(modsMessage());
+        text = farSound ? 'Rinig na ang music kahit malayo 📻' : 'Hihina na ulit ang music pag malayo 🔉';
+      } else if (m.key === 'freeze') {
+        if (frozenAt === null) frozenAt = skyTime();
+        else { skyStart = Date.now() - frozenAt * 1000; frozenAt = null; }
+        sendPlayers(skyMessage());
+        text = frozenAt === null ? 'Umaandar na ulit ang oras ▶️' : 'Naka-stop ang oras ⏸️';
+      } else return;
+      ws.lastMod = Date.now();
+      return sendPlayers(JSON.stringify({ type: 'event', text }));
     }
     if (p && m?.type === 'door' && typeof m.open === 'boolean') {
       if (Date.now() - (ws.lastDoor || 0) < 300 || distance(p, DOOR) > 4) return;
@@ -189,6 +217,8 @@ wss.on('connection', ws => {
       ws.lastFinish = Date.now();
       return announce(`${p.name} natapos ang obby sa ${m.time.toFixed(1)}s 🏆`, id);
     }
+    // Ping ng bawat player, kasama sa state para makita ng iba
+    if (p && m?.type === 'myping' && Number.isFinite(m.ms)) return void (p.ping = Math.min(9999, Math.max(0, Math.round(m.ms))));
     if (p && m?.type === 'leave') return leave(id);
     if (p && m?.type === 'emote' && ['hi', 'point', 'dance', 'lol'].includes(m.emote)) {
       if (Date.now() - (ws.lastEmote || 0) < 1000) return;
@@ -214,7 +244,7 @@ wss.on('connection', ws => {
         if (p.name.toLowerCase() !== 'marvin')
           return ws.send(JSON.stringify({ type: 'event', text: 'Si Marvin lang ang pwedeng magpalit ng oras.' }));
         const [at, label] = times[command];
-        skyStart = Date.now() - at * 1000;
+        setTime(at);
         sendPlayers(skyMessage());
         return sendPlayers(JSON.stringify({ type: 'event', text: `Pinalitan ni Marvin ang oras: ${label}` }));
       }

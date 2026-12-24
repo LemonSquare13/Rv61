@@ -3,7 +3,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Blocky World v19</title>
+<title>Blocky World v23</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap">
 <style>
   body { margin:0; overflow:hidden; font:700 16px "Trebuchet MS", sans-serif; color:#14213d; }
@@ -121,7 +121,7 @@
   /* Ayos ng TV panel: hindi na lumulutang ang listahan ng kanta, at hindi natatakpan ng talon/yuko */
   #dock { box-sizing:border-box; max-height:calc(100vh - 78px); max-height:calc(100dvh - 78px); overflow-y:auto; gap:6px; z-index:4; }
   #dock > * { flex:none; }
-  #dock #songs { position:static; flex:1 1 auto; min-height:78px; max-height:none; margin:0; padding:0; border:0; border-radius:10px; background:none; grid-template-columns:1fr 1fr; align-content:start; gap:6px; overflow-y:auto; }
+  #dock #songs { position:static; flex:none; max-height:102px; touch-action:pan-y; overscroll-behavior:contain; margin:0; padding:0; border:0; border-radius:10px; background:none; grid-template-columns:1fr 1fr; align-content:start; gap:6px; overflow-y:auto; }
   #dock #songs:not([hidden]) { display:grid; }
   #dock #songs button { min-height:36px; padding:4px 8px; font-size:13px; line-height:1.15; }
   #dock #playBtn, #dock #touchBtn, #dock #pasteBtn, #dock #linkform button, #dock #link { min-height:36px; padding-block:4px; }
@@ -149,6 +149,10 @@
   #modBtn[hidden], #modMenu[hidden] { display:none; }
   #modMenu { transform-origin:top left; animation:popin .3s cubic-bezier(.3,1.6,.5,1); }
   body.touchtv :is(#modBtn, #modMenu) { pointer-events:auto; }
+  /* On/off switch sa menu at mod menu */
+  button.switch.switch { display:flex; align-items:center; justify-content:space-between; gap:14px; text-align:left; }
+  .switch::after { content:''; flex:none; width:40px; height:22px; border-radius:11px; background:radial-gradient(circle closest-side, #fff 85%, #0000) left 2px center / 18px 18px no-repeat #9aa3bd; transition:background-position .2s, background-color .2s; }
+  .switch[aria-checked="true"]::after { background-position:right 2px center; background-color:#22c55e; }
   #stick.run { border-color:#ffc93c; } #stick.run #knob { background:#ffc93c; }
   #songs { display:flex; flex-direction:column; gap:6px; max-height:34vh; overflow-y:auto; touch-action:pan-y; }
   #songs button { flex:none; min-height:40px; font:inherit; font-size:14px; text-align:left; padding:6px 10px; color:#14213d; background:#fff; border:0; border-radius:10px; }
@@ -171,7 +175,6 @@
   #hotbar[hidden], #dropBtn[hidden] { display:none; }
   .slot { position:relative; width:56px; height:56px; padding:0; border:3px solid #ffffff55; border-radius:10px; background:#1c2333cc; font-size:30px; touch-action:none; }
   .slot span { visibility:hidden; } .slot.full span { visibility:visible; }
-  .slot small { position:absolute; left:5px; top:2px; color:#fff; font:700 12px Fredoka,"Trebuchet MS",sans-serif; }
   .slot.on { border-color:#fff; background:#3b6fd8e0; }
   #dropBtn { position:absolute; bottom:68px; left:50%; translate:-50% 0; min-height:44px; padding:8px 16px; white-space:nowrap; font:700 15px Fredoka,"Trebuchet MS",sans-serif; border:0; border-radius:12px; background:#ffc93c; color:#1b2442; box-shadow:0 4px 0 #b8860b; touch-action:none; }
   @media (max-width:520px) { #stick { bottom:128px; } }
@@ -200,6 +203,18 @@
   @media (prefers-reduced-motion: reduce) { #turn .phone, #turn .arrow, #corner #full { animation:none; } #turn .phone { transform:rotate(-90deg); } }
   /* Limang button sa kanto: nasa dulo para hindi ma-override, at hindi tumama sa pangalan */
   @media (max-width:480px) { nav#corner { gap:4px; } nav#corner button { padding:8px 9px; } body div#hud { max-width:calc(100vw - 262px); } }
+  /* Kasya ang mod menu kahit maliit ang screen */
+  #modMenu { gap:6px; max-height:calc(100dvh - 128px); overflow-y:auto; }
+  #modMenu button { flex:none; min-height:38px; padding-block:6px; }
+  /* Listahan ng kanta: isa bawat linya, may numero, 5 ang kita tapos i-scroll */
+  #dock { flex-direction:row; flex-wrap:wrap; align-content:flex-start; z-index:5; }
+  #dock > #songs, #dock > #linkform, #dock > #linknote { width:100%; }
+  #dock > #linknote:empty { display:none; }
+  #dock > #pasteBtn, #dock > #playBtn, #dock > #touchBtn { flex:1 1 auto; width:auto; white-space:nowrap; }
+  #dock #songs:not([hidden]) { display:flex; }
+  #dock #songs { flex-direction:column; flex:none; gap:3px; min-height:0; max-height:162px; overflow-x:hidden; overflow-y:auto; touch-action:pan-y; counter-reset:song; }
+  #dock #songs button { flex:none; min-height:30px; text-align:left; counter-increment:song; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #dock #songs button::before { content:counter(song) ". "; }
 </style>
 <body class="lobby">
 <iframe id="tv" title="Video sa screen" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-presentation" hidden></iframe>
@@ -215,7 +230,7 @@
 <div id="hud"></div>
 <div id="msg" hidden></div>
 <form id="login">
-  <strong>Blocky World v19</strong><span>Piliin ang pangalan mo</span>
+  <strong>Blocky World v23</strong><span>Piliin ang pangalan mo</span>
   <section id="names"></section>
   <p id="custom"><input id="own" maxlength="16" placeholder="Sariling pangalan" autocomplete="off" enterkeyhint="go"><button id="go">Pasok</button></p>
   <span id="note" role="status">Kumokonekta...</span>
@@ -250,6 +265,8 @@
 <section id="menu" class="panel">
   <button type="button" id="rename">✏️ Palitan ang pangalan</button>
   <button type="button" id="again">🔄 Respawn</button>
+  <button type="button" id="namesBtn" class="switch" role="switch" aria-checked="true">🏷️ Show names</button>
+  <button type="button" id="pingBtn" class="switch" role="switch" aria-checked="false">📶 Show ping</button>
   <button type="button" id="howto">❓ Paano maglaro</button>
   <label class="vol"><span>🎙️ Voice <output></output></span><input id="voiceVol" type="range" min="0" max="100" step="5"></label>
   <label class="vol"><span>🎵 Music ng TV <output></output></span><input id="musicVol" type="range" min="0" max="100" step="5"></label>
@@ -266,9 +283,9 @@ Controller: left stick move, right stick look, A jump, B yuko, Start respawn, LB
   <span id="buildBar" hidden>
     <button id="placeBtn" type="button">✔ Ilagay</button>
   </span>
-  <button id="slot" class="slot" type="button" aria-label="Basket slot"><small>4</small><span>🧺</span></button>
-  <button id="plankSlot" type="button" class="slot full" aria-label="Wooden plank"><small>5</small><span>🪵</span></button>
-  <button id="cableSlot" class="slot" type="button" aria-label="UTP cable na may RJ45"><small>6</small><span>🔌</span></button>
+  <button id="slot" class="slot" type="button" aria-label="Basket slot"><span>🧺</span></button>
+  <button id="plankSlot" type="button" class="slot full" aria-label="Wooden plank"><span>🪵</span></button>
+  <button id="cableSlot" class="slot" type="button" aria-label="UTP cable na may RJ45"><span>🔌</span></button>
 </nav>
 <button id="removeBtn" type="button" aria-label="Alisin ang plank" hidden>✖</button>
 <section id="turn" role="dialog" aria-label="Rotate your device" hidden>
