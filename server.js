@@ -1,0 +1,276 @@
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+import { WebSocketServer } from 'ws';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const PORT = process.env.PORT || 3000;
+
+// Default TV picture. A saved public/tv.jpg wins; otherwise it is taken from this Imgur page.
+const TV_PAGE = 'https://imgur.com/a/ZRMZ1Ql';
+let tvLink = '';
+async function findTvPicture() {
+  if (tvLink) return tvLink;
+  const page = await fetch(TV_PAGE, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) });
+  if (!page.ok) throw new Error(`Imgur answered ${page.status}`);
+  const found = (await page.text()).match(/https:\/\/i\.imgur\.com\/\w+\.(?:jpe?g|png|webp)/i);
+  if (!found) throw new Error('No picture found on the Imgur page');
+  return tvLink = found[0];
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = req.url.split('?')[0];
+  const files = {
+    '/': 'public/index.html',
+    '/game.js': 'public/game.js',
+    '/cable.js': 'public/cable.js',
+    '/tv.jpg': 'public/tv.jpg',
+    '/three.js': 'node_modules/three/build/three.module.js'
+  };
+  if (!Object.prototype.hasOwnProperty.call(files, url)) { res.writeHead(404); return res.end('Not found'); }
+  try {
+    const body = await readFile(path.join(root, files[url]));
+    res.writeHead(200, { 'Content-Type': url === '/' ? 'text/html; charset=utf-8' : url.endsWith('.jpg') ? 'image/jpeg' : 'text/javascript' });
+    res.end(body);
+  } catch {
+    if (url === '/tv.jpg') {
+      try {
+        res.writeHead(302, { Location: await findTvPicture(), 'Cache-Control': 'no-store' });
+        return res.end();
+      } catch (error) { console.log('TV picture:', error.message); }
+    }
+    res.writeHead(url === '/tv.jpg' ? 404 : 500); res.end('Missing file. Did you run npm install?');
+  }
+});
+
+const wss = new WebSocketServer({ server, maxPayload: 16384 });
+const players = new Map();
+let nextId = 1;
+// The big screen: everyone sees the same video. Only Streamable and YouTube links are accepted.
+const video = { src: 'https://streamable.com/e/5nc1lr', playing: false };
+// Where the video is, so pause resumes and late joiners catch up (YouTube only)
+let position = 0, since = 0;
+const elapsed = () => Math.floor(position + (video.playing ? (Date.now() - since) / 1000 : 0));
+function embedLink(text) {
+  // Find the link even when it was shared together with other words
+  const found = text.match(/(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube\.com|youtu\.be|streamable\.com)\/\S+/i);
+  if (!found) return null;
+  let url;
+  try { url = new URL(found[0].replace(/^(?!https?:)/i, 'https://')); } catch { return null; }
+  const host = url.hostname.replace(/^(www|m|music)\./, ''), parts = url.pathname.split('/').filter(Boolean);
+  if (host === 'streamable.com') {
+    const code = ['e', 'o', 's'].includes(parts[0]) ? parts[1] : parts[0];
+    return /^[a-z0-9]+$/i.test(code || '') ? `https://streamable.com/e/${code}` : null;
+  }
+  let id = null;
+  if (host === 'youtu.be') id = parts[0];
+  else if (host === 'youtube.com') id = url.searchParams.get('v') || (['shorts', 'live', 'embed'].includes(parts[0]) ? parts[1] : null);
+  return /^[\w-]{11}$/.test(id || '') ? `https://www.youtube.com/embed/${id}` : null;
+}
+const videoMessage = () => JSON.stringify({ type: 'video', ...video, start: elapsed() });
+const COLORS = ['#1e88e5', '#e53935', '#43a047', '#8e24aa', '#fb8c00', '#00acc1', '#d81b60', '#fdd835', '#3949ab', '#6d4c41', '#00897b', '#212121'];
+const pickColor = () => {
+  const used = c => [...players.values()].filter(p => p.color === c).length;
+  return [...COLORS].sort((a, b) => used(a) - used(b))[0];
+};
+// Umaga at gabi na kusang umiikot (segundo). Pareho ang oras ng lahat.
+// umaga 0-150, unti-unting gumagabi 150-210, gabi 210-300, unti-unting umuumaga 300-360
+const CYCLE = 360, DUSK = 150, DAWN = 300;
+let skyStart = Date.now();
+const skyTime = () => ((Date.now() - skyStart) / 1000) % CYCLE;
+const skyMessage = () => JSON.stringify({ type: 'sky', at: skyTime() });
+// Ang pinto at basket ay pareho para sa lahat
+// null = awtomatiko; true/false = pinilit gamit ang E hanggang makaalis ang lahat sa pinto
+let doorForce = null;
+const DOOR = { x: 17, z: -5 };
+const doorMessage = () => JSON.stringify({ type: 'door', force: doorForce });
+// Mga plank block (1x1x1) na nilagay ng players
+const planks = new Map();
+let nextPlank = 1;
+const MAX_PLANKS = 300;
+const planksClash = (a, b) => ['x', 'y', 'z'].every(k => Math.abs(a[k] - b[k]) < 0.99);
+const BASKET_HOME = { x: -9.4, y: 0.06, z: 8.6 };
+const basket = { holder: null, held: false, ...BASKET_HOME };
+const basketMessage = () => JSON.stringify({ type: 'basket', ...basket });
+function sendPlayers(out) {
+  for (const c of wss.clients) if (c.readyState === 1 && players.has(c.id)) c.send(out);
+}
+const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+wss.on('connection', ws => {
+  const id = ws.id = nextId++;
+  ws.on('error', () => {});
+  ws.on('message', data => {
+    let m;
+    try { m = JSON.parse(data); } catch { return; }
+    if (m?.type === 'join' && !players.has(id)) {
+      const name = String(m.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 16);
+      if (!name) return;
+      const taken = [...players.values()].some(q => q.name.toLowerCase() === name.toLowerCase());
+      if (taken) return ws.send(JSON.stringify({ type: 'denied', name }));
+      players.set(id, { id, name, color: pickColor(), x: 0, y: 0, z: 0, r: 0 });
+      ws.send(JSON.stringify({ type: 'joined', name }));
+      ws.send(videoMessage());
+      ws.send(doorMessage());
+      ws.send(basketMessage());
+      ws.send(JSON.stringify({ type: 'planks', list: [...planks.values()] }));
+      ws.send(skyMessage());
+      sendNames();
+      announce(`${name} sumali sa laro`, id);
+      return;
+    }
+    const p = players.get(id);
+    if (p && m?.type === 'night' && p.name.toLowerCase() === 'marvin') {
+      if (Date.now() - (ws.lastNight || 0) < 1000) return;
+      ws.lastNight = Date.now();
+      // Pwede pa ring pabilisin ni Marvin: lalaktaw sa simula ng pagabi o pag-umaga
+      const t = skyTime(), toNight = t < DUSK + 30 || t >= DAWN + 30;
+      skyStart = Date.now() - (toNight ? DUSK : DAWN) * 1000;
+      const text = toNight ? 'Pinalitan ni Marvin ang oras: GUMAGABI na! 🌙' : 'Pinalitan ni Marvin ang oras: UMUUMAGA na! ☀️';
+      for (const c of wss.clients) {
+        if (c.readyState !== 1 || !players.has(c.id)) continue;
+        c.send(skyMessage());
+        c.send(JSON.stringify({ type: 'chat', name: '📢 Anunsyo', text, color: '#ffc93c' }));
+        c.send(JSON.stringify({ type: 'event', text }));
+      }
+      return;
+    }
+    if (p && m?.type === 'door' && typeof m.open === 'boolean') {
+      if (Date.now() - (ws.lastDoor || 0) < 300 || distance(p, DOOR) > 4) return;
+      ws.lastDoor = Date.now(); doorForce = m.open;
+      return sendPlayers(doorMessage());
+    }
+    if (p && m?.type === 'place' && [m.x, m.y, m.z].every(Number.isFinite)) {
+      const plank = { id: nextPlank, x: m.x, y: m.y, z: m.z };
+      if (Date.now() - (ws.lastPlank || 0) < 150 || distance(p, plank) > 12 ||
+          Math.abs(plank.x) > 40 || Math.abs(plank.z) > 40 || plank.y < -1 || plank.y > 15 ||
+          [...planks.values()].some(o => planksClash(o, plank))) return;
+      if (planks.size >= MAX_PLANKS)
+        return ws.send(JSON.stringify({ type: 'event', text: 'Puno na ang plank. Magbura muna.' }));
+      ws.lastPlank = Date.now(); planks.set(nextPlank++, plank);
+      return sendPlayers(JSON.stringify({ type: 'plank', plank }));
+    }
+    if (p && m?.type === 'remove') {
+      const plank = planks.get(m.id);
+      if (!plank || distance(p, plank) > 15) return;
+      planks.delete(m.id);
+      return sendPlayers(JSON.stringify({ type: 'unplank', id: m.id }));
+    }
+    if (p && m?.type === 'basket') {
+      if (m.action === 'take' && basket.holder === null && distance(p, basket) < 3.5)
+        Object.assign(basket, { holder: id, held: true });
+      else if (m.action === 'hold' && basket.holder === id) basket.held = !basket.held;
+      else if (m.action === 'drop' && basket.holder === id && [m.x, m.y, m.z].every(Number.isFinite) && distance(p, m) < 3.5)
+        Object.assign(basket, { holder: null, held: false, x: m.x, y: m.y, z: m.z });
+      else return;
+      return sendPlayers(basketMessage());
+    }
+    if (p && m?.type === 'video') {
+      const reply = (ok, text) => ws.send(JSON.stringify({ type: 'linked', ok, text }));
+      if (Date.now() - (ws.lastVideo || 0) < 1000) return reply(false, 'Sandali lang, subukan ulit.');
+      ws.lastVideo = Date.now();
+      if (m.action === 'set') {
+        const src = embedLink(String(m.url).slice(0, 500));
+        if (!src) return reply(false, 'Hindi mabasa ang link. YouTube video o Streamable lang.');
+        Object.assign(video, { src, playing: true });
+        position = 0; since = Date.now();
+        reply(true, 'Naka-play na!');
+      } else {
+        position = elapsed(); since = Date.now();
+        video.playing = !video.playing;
+      }
+      for (const c of wss.clients) if (c.readyState === 1 && players.has(c.id)) c.send(videoMessage());
+      announce(`${p.name} ${video.playing ? 'nag-play ng video' : 'pinatigil ang video'}`, id);
+      return;
+    }
+    if (p && m?.type === 'finish' && Number.isFinite(m.time) && m.time > 2) {
+      if (Date.now() - (ws.lastFinish || 0) < 3000) return;
+      ws.lastFinish = Date.now();
+      return announce(`${p.name} natapos ang obby sa ${m.time.toFixed(1)}s 🏆`, id);
+    }
+    if (p && m?.type === 'leave') return leave(id);
+    if (p && m?.type === 'emote' && ['hi', 'point', 'dance', 'lol'].includes(m.emote)) {
+      if (Date.now() - (ws.lastEmote || 0) < 1000) return;
+      ws.lastEmote = Date.now();
+      const out = JSON.stringify({ type: 'emote', id, emote: m.emote });
+      for (const c of wss.clients) if (c.readyState === 1 && players.has(c.id)) c.send(out);
+      return;
+    }
+    // Voice chat setup messages are passed from one player to another
+    if (p && m?.type === 'rtc' && m.data && players.has(m.to)) {
+      for (const c of wss.clients)
+        if (c.id === m.to && c.readyState === 1) c.send(JSON.stringify({ type: 'rtc', from: id, data: m.data }));
+      return;
+    }
+    if (p && m?.type === 'chat') {
+      const text = String(m.text).trim().slice(0, 100);
+      if (!text || Date.now() - (ws.lastChat || 0) < 500) return;
+      ws.lastChat = Date.now();
+      // /morning /day /afternoon /night: ililipat ang oras (si Marvin lang)
+      const times = { '/morning': [5, 'UMAGA na! 🌅'], '/day': [75, 'TANGHALI na! ☀️'], '/afternoon': [140, 'HAPON na! 🌇'], '/night': [230, 'GABI na! 🌙'] };
+      const command = text.toLowerCase();
+      if (Object.hasOwn(times, command)) {
+        if (p.name.toLowerCase() !== 'marvin')
+          return ws.send(JSON.stringify({ type: 'event', text: 'Si Marvin lang ang pwedeng magpalit ng oras.' }));
+        const [at, label] = times[command];
+        skyStart = Date.now() - at * 1000;
+        sendPlayers(skyMessage());
+        return sendPlayers(JSON.stringify({ type: 'event', text: `Pinalitan ni Marvin ang oras: ${label}` }));
+      }
+      const out = JSON.stringify({ type: 'chat', name: p.name, color: p.color, text });
+      for (const c of wss.clients) if (c.readyState === 1 && players.has(c.id)) c.send(out);
+    }
+    if (p && m?.type === 'move' && [m.x, m.y, m.z, m.r].every(Number.isFinite))
+      Object.assign(p, { x: m.x, y: m.y, z: m.z, r: m.r, s: m.s === true, c: m.c === true, pr: m.pr === true, f: m.f === true, sl: m.sl === true, tk: m.tk === true, rs: m.rs === 1 || m.rs === 2 ? m.rs : 0, ut: m.ut === true });
+  });
+  ws.alive = true;
+  ws.on('pong', () => ws.alive = true);
+  ws.send(namesMessage());
+  ws.on('close', () => leave(id));
+});
+function leave(id) {
+  const gone = players.get(id);
+  if (!gone) return;
+  players.delete(id);
+  // Kapag umalis ang may dala, maiiwan ang basket kung nasaan siya
+  if (basket.holder === id) {
+    Object.assign(basket, { holder: null, held: false }, gone.y > -1.5 ? { x: gone.x, y: gone.y, z: gone.z } : BASKET_HOME);
+    sendPlayers(basketMessage());
+  }
+  if (!players.size) { doorForce = null; Object.assign(basket, BASKET_HOME); }
+  if (!players.size) { position = elapsed(); video.playing = false; }
+  sendNames();
+  announce(`${gone.name} umalis`, id);
+}
+const namesMessage = () => JSON.stringify({ type: 'names', names: [...players.values()].map(p => p.name) });
+function sendNames() {
+  const out = namesMessage();
+  for (const c of wss.clients) if (c.readyState === 1) c.send(out);
+}
+function announce(text, except) {
+  const out = JSON.stringify({ type: 'event', text });
+  for (const c of wss.clients) if (c.readyState === 1 && c.id !== except && players.has(c.id)) c.send(out);
+}
+// Drop dead connections (closed phones) so their names become free again
+setInterval(() => {
+  for (const c of wss.clients) {
+    if (!c.alive) { c.terminate(); continue; }
+    c.alive = false; c.ping();
+  }
+}, 10000);
+setInterval(() => {
+  const list = [...players.values()];
+  if (doorForce !== null && !list.some(p => distance(p, DOOR) < 3.4)) { doorForce = null; sendPlayers(doorMessage()); }
+  for (const c of wss.clients)
+    if (c.readyState === 1) c.send(JSON.stringify({ type: 'state', you: c.id, players: list }));
+}, 66);
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`On this computer: http://localhost:${PORT}`);
+  if (process.env.RENDER) return;
+  try {
+    for (const n of Object.values(os.networkInterfaces()).flat())
+      if (n.family === 'IPv4' && !n.internal) console.log(`Other phones (same Wi-Fi): http://${n.address}:${PORT}`);
+  } catch { console.log('Check your Wi-Fi settings for this phone\'s IP address.'); }
+});

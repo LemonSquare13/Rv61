@@ -1,0 +1,2373 @@
+import * as THREE from '/three.js';
+import { BENCH, createBench, makeCableItem, makeCableIcon } from '/cable.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.5 : 2));
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog('#cdeeff', 55, 165);
+const camera = new THREE.PerspectiveCamera(65, 1, 0.1, 200);
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+const hemi = new THREE.HemisphereLight('#d6efff', '#8a9a5b', 1.7);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight('#fff0d0', 2.1);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.normalBias = 0.04;
+Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22 });
+scene.add(sun, sun.target);
+
+// Sharp-edged canvas textures give everything the pixel-block look
+function canvasTexture(w, h, paint) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  paint(c.getContext('2d'));
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function speckle(shades, size = 8) {
+  const t = canvasTexture(size, size, g => {
+    for (let x = 0; x < size; x++) for (let y = 0; y < size; y++) {
+      g.fillStyle = shades[Math.floor(Math.random() * shades.length)];
+      g.fillRect(x, y, 1, 1);
+    }
+  });
+  t.magFilter = THREE.NearestFilter;
+  return t;
+}
+const grain = speckle(['#ffffff', '#f4f4f4', '#e9e9e9', '#dddddd']);
+
+function box(w, h, d, color, x, y, z, parent = scene) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color, map: grain }));
+  m.position.set(x, y, z);
+  m.castShadow = m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+// ----- Floating grass island -----
+const blocks = [{ mesh: box(80, 1, 80, '#ffffff', 0, -0.5, 0), w: 80, d: 80 }];
+const grass = speckle(['#79c850', '#72c04a', '#80cf57', '#6cb944'], 64);
+grass.wrapS = grass.wrapT = THREE.RepeatWrapping;
+grass.repeat.set(2.5, 2.5);
+const turf = new THREE.MeshLambertMaterial({ map: grass });
+const soil = new THREE.MeshLambertMaterial({ color: '#9b6b43', map: grain });
+blocks[0].mesh.material = [soil, soil, turf, soil, soil, soil];
+blocks[0].mesh.castShadow = false;
+for (const [w, h, y, color] of [[76, 4, -3, '#8a5c39'], [66, 4, -7, '#8d8f96'], [50, 5, -11.5, '#777a82'], [28, 6, -17, '#64676f']])
+  box(w, h, w, color, 0, y, 0).castShadow = false;
+
+// Flat decorations (no collision, so walking is unchanged)
+const flat = (w, d, color, x, z, y = 0.02) => { box(w, 0.04, d, color, x, y, z).castShadow = false; };
+for (let z = -13; z <= 7; z += 1.6)
+  for (const x of [-1.2, 0, 1.2])
+    flat(1.05, 1.45, ['#d9cfb8', '#cfc4aa', '#e2d9c4'][Math.floor(Math.random() * 3)], x, z);
+flat(17, 4, '#b98a58', 0, -14, 0.015);
+
+// Grass tufts and flowers, drawn in one call per kind
+const spot = new THREE.Object3D();
+function scatter(count, w, h, color, lift) {
+  const m = new THREE.InstancedMesh(new THREE.BoxGeometry(w, h, w), new THREE.MeshLambertMaterial({ color }), count);
+  for (let i = 0; i < count; i++) {
+    let x, z;
+    do { x = Math.random() * 76 - 38; z = Math.random() * 76 - 38; }
+    while ((Math.abs(x) < 9 && z > -18 && z < 9) || (x > -23 && x < -3.4 && z > 6 && z < 16.5));
+    spot.position.set(x, lift, z); spot.rotation.y = Math.random() * 3; spot.updateMatrix();
+    m.setMatrixAt(i, spot.matrix);
+  }
+  m.receiveShadow = true;
+  scene.add(m);
+}
+scatter(700, 0.12, 0.3, '#5aab38', 0.15);
+for (const color of ['#ffffff', '#ffd23f', '#ff6b8b', '#9d7bff']) scatter(45, 0.24, 0.2, color, 0.26);
+
+// ----- Trees -----
+const crowns = [], leafGeo = new THREE.BoxGeometry(1, 1, 1);
+const leafPaint = new THREE.MeshLambertMaterial({ map: grain });
+const leafShades = ['#2f7d38', '#3f9e45', '#4cb151', '#66c45f', '#86d46a'].map(c => new THREE.Color(c));
+function branch(from, to, thick) {
+  const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to);
+  const m = box(thick, thick, a.distanceTo(b), '#7a4e33', 0, 0, 0);
+  m.position.copy(a).lerp(b, 0.5); m.lookAt(b);
+}
+// clumps are [x, y, z, radius] measured from the ground at the trunk
+function tree(x, z, height, clumps) {
+  box(0.95, height, 0.95, '#8a5a3b', x, height / 2, z);
+  box(0.7, 0.8, 0.7, '#7a4e33', x, height + 0.4, z);
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) // ugat
+    box(dx ? 0.55 : 0.4, 0.3, dz ? 0.55 : 0.4, '#7a4e33', x + dx * 0.6, 0.15, z + dz * 0.6);
+  for (let y = 0.5; y < height; y += 0.6) box(0.3, 0.1, 0.98, '#6b4229', x + (Math.random() - 0.5) * 0.5, y, z); // balat
+  const crown = new THREE.Group(); crown.position.set(x, height, z); scene.add(crown);
+  crowns.push(crown);
+  const each = 70, leaves = new THREE.InstancedMesh(leafGeo, leafPaint, clumps.length * each);
+  clumps.forEach(([cx, cy, cz, r], k) => {
+    if (cx || cz) branch([x, height - 0.3, z], [x + cx, cy, z + cz], 0.3);
+    for (let i = 0; i < each; i++) {
+      // even spread over a slightly flattened ball, so the crown has no holes
+      const up = 1 - 2 * (i + 0.5) / each, side = Math.sqrt(1 - up * up), a = i * 2.4;
+      const reach = r * (0.75 + Math.random() * 0.25);
+      spot.position.set(cx + Math.cos(a) * side * reach, cy - height + up * reach * 0.75, cz + Math.sin(a) * side * reach);
+      spot.rotation.set(0, Math.random() * 0.6, 0); spot.scale.setScalar(r * (0.3 + Math.random() * 0.14));
+      spot.updateMatrix(); leaves.setMatrixAt(k * each + i, spot.matrix);
+      const shade = Math.min(4, Math.max(0, Math.floor((up + 1) * 2 + Math.random())));
+      leaves.setColorAt(k * each + i, leafShades[shade]);
+    }
+    box(r, r * 0.8, r, '#3f9e45', cx, cy - height, cz, crown); // solid middle
+  });
+  spot.rotation.set(0, 0, 0); spot.scale.setScalar(1);
+  leaves.castShadow = leaves.receiveShadow = true;
+  crown.add(leaves);
+  return crown;
+}
+const TREE = { x: -13, z: -9, half: 0.6 };
+const appleTree = tree(TREE.x, TREE.z, 2.8, [[0, 4.6, 0, 2.1], [-1.7, 3.7, 0.7, 1.3], [1.8, 4.1, -0.9, 1.4], [0.3, 3.5, -1.8, 1.2], [0, 5.9, 0, 1.3]]);
+for (const [x, y, z] of [[-1.1, 4.1, 1.85], [0.8, 4.7, 1.95], [2.1, 4.9, 0.3], [-2.5, 3.5, 1.6], [-1.8, 5, -0.6], [2.9, 3.9, -0.6], [0.4, 3, -2.9], [0.2, 6.1, 1.25]])
+  box(0.38, 0.38, 0.38, '#ff3b3b', x, y - 2.8, z, appleTree);
+
+// ----- Village -----
+const solids = [[TREE.x, TREE.z, TREE.half, TREE.half]]; // x, z, half width, half depth
+const solid = (w, h, d, color, x, y, z) => { box(w, h, d, color, x, y, z); solids.push([x, z, w / 2, d / 2]); };
+// House: walls with see-through windows and a door that opens
+function wall(cx, cz, len, alongX, win) {
+  const part = (off, w, y, h) => box(alongX ? w : 0.3, h, alongX ? 0.3 : w, '#f3e3c3', cx + (alongX ? off : 0), y, cz + (alongX ? 0 : off));
+  solids.push([cx, cz, alongX ? len / 2 : 0.15, alongX ? 0.15 : len / 2]);
+  if (!win) return part(0, len, 1.8, 3.6);
+  const side = (len - 1.4) / 2;
+  part(0, 1.4, 0.55, 1.1); part(0, 1.4, 3.05, 1.1);
+  for (const k of [-1, 1]) part(k * (0.7 + side / 2), side, 1.8, 3.6);
+  const bar = (w, h, y) => box(alongX ? w : 0.36, h, alongX ? 0.36 : w, '#7a4a2b', cx, y, cz);
+  bar(1.5, 0.1, 1.1); bar(1.5, 0.1, 2.5);
+}
+wall(14.85, -5, 2.7, true, true); wall(19.15, -5, 2.7, true, true);
+wall(17, -11, 7, true, true);
+wall(13.65, -8, 5.7, false, true); wall(20.35, -8, 5.7, false, true);
+box(1.6, 1.2, 0.3, '#f3e3c3', 17, 3, -5); // above the door
+for (const [w, y] of [[8, 3.9], [6, 4.5], [4, 5.1], [2, 5.7]]) box(w, 0.6, 7, '#c0453b', 17, y, -8);
+flat(6.6, 5.6, '#b98a58', 17, -8, 0.04);
+const door = new THREE.Group(); door.position.set(16.2, 0, -5); scene.add(door);
+box(1.6, 2.4, 0.15, '#7a4a2b', 0.8, 1.2, 0, door);
+box(0.15, 0.15, 0.3, '#ffc93c', 1.35, 1.2, 0, door);
+const doorSolid = [17, -5, 0.8, 0.15];
+// Collision for the door panel once it has swung inward, so nobody walks through it
+const leafSolid = [999, -5.8, 0.08, 0.8];
+solids.push(doorSolid, leafSolid);
+let doorOpen = false, doorAuto = false, doorForce = null;
+// Iisa lang ang basket; ang server ang may alam kung sino ang may dala
+let basket = { holder: null, held: false, x: -9.4, y: 0.06, z: 8.6 };
+// ----- Christmas lights around the roof -----
+const bulbs = [];
+const bulbColors = ['#ff3b3b', '#2ee66b', '#ffd23f', '#3fa9ff', '#ff5fd2'];
+const bulbGeo = new THREE.SphereGeometry(0.1, 8, 8).scale(1, 1.45, 1);
+const capGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.09, 6);
+const wirePaint = new THREE.MeshLambertMaterial({ color: '#14532d' });
+const capPaint = new THREE.MeshLambertMaterial({ color: '#1f2937' });
+function wire(points, radius = 0.025) {
+  const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.1);
+  scene.add(new THREE.Mesh(new THREE.TubeGeometry(curve, points.length * 4, radius, 5), wirePaint));
+}
+function bulbLine(x1, y1, z1, x2, y2, z2, always = false) {
+  const from = new THREE.Vector3(x1, y1, z1), to = new THREE.Vector3(x2, y2, z2);
+  const n = Math.max(1, Math.round(from.distanceTo(to) / 0.55));
+  const points = [from];
+  for (let i = 0; i < n; i++) {
+    // the wire sags between hooks, and each bulb hangs from the lowest point
+    const low = from.clone().lerp(to, (i + 0.5) / n); low.y -= 0.12;
+    points.push(low, from.clone().lerp(to, (i + 1) / n));
+    const color = new THREE.Color(bulbColors[bulbs.length % bulbColors.length]);
+    const m = new THREE.Mesh(bulbGeo, new THREE.MeshBasicMaterial({ color: color.clone(), fog: false }));
+    m.position.set(low.x, low.y - 0.21, low.z);
+    const cap = new THREE.Mesh(capGeo, capPaint);
+    cap.position.set(low.x, low.y - 0.045, low.z);
+    scene.add(m, cap);
+    bulbs.push({ m, color, always });
+  }
+  wire(points);
+}
+// lower edge of the roof, all four sides
+bulbLine(12.95, 3.65, -4.4, 21.05, 3.65, -4.4); bulbLine(21.08, 3.65, -4.42, 21.08, 3.65, -11.58);
+bulbLine(21.05, 3.65, -11.6, 12.95, 3.65, -11.6); bulbLine(12.92, 3.65, -11.58, 12.92, 3.65, -4.42);
+// stepped edges going up, front and back
+for (const z of [-4.4, -11.6]) {
+  for (const [w, top] of [[8, 4.4], [6, 5], [4, 5.6]])
+    for (const k of [-1, 1]) bulbLine(17 + k * w / 2, top, z, 17 + k * (w / 2 - 1), top, z);
+  bulbLine(16, 6.2, z, 18, 6.2, z);
+}
+// Ilaw sa ibabaw ng TV: nakasindi pati umaga
+for (let x = -7.6; x < 7.5; x += 3.8) bulbLine(x, 9.95, -15.85, x + 3.8, 9.95, -15.85, true);
+// Soft glow around every bulb, drawn in one call
+const bulbHalo = canvasTexture(64, 64, g => {
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.3, 'rgba(255,255,255,0.45)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+});
+const glowGeo = new THREE.BufferGeometry().setFromPoints(bulbs.map(b => b.m.position));
+glowGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(bulbs.length * 3), 3));
+const glow = new THREE.Points(glowGeo, new THREE.PointsMaterial({ size: 0.9, map: bulbHalo, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+scene.add(glow);
+
+// ----- Parol on top of the roof -----
+const parol = new THREE.Group(); parol.position.set(17, 7.75, -4.9); scene.add(parol);
+const parolParts = []; // glowing pieces and their lit color
+function parolPiece(geo, color, z = 0) {
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, fog: false }));
+  m.position.z = z; parol.add(m);
+  parolParts.push({ m, color: new THREE.Color(color) });
+  return m;
+}
+function parolStar(outer, inner, depth) {
+  const shape = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? inner : outer;
+    shape[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r);
+  }
+  return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false }).translate(0, 0, -depth / 2);
+}
+parolPiece(parolStar(1.25, 0.52, 0.2), '#ff2d2d');
+parolPiece(parolStar(0.85, 0.36, 0.26), '#ffd23f');
+parolPiece(parolStar(0.45, 0.2, 0.32), '#ffffff');
+parolPiece(new THREE.TorusGeometry(1.3, 0.07, 8, 48), '#2ee66b');
+for (const k of [-1, 1]) // buntot
+  for (let i = 0; i < 6; i++)
+    parolPiece(new THREE.BoxGeometry(0.34 - i * 0.03, 0.14, 0.06), i % 2 ? '#ffd23f' : '#ff5fd2').position.set(k * (0.8 + i * 0.04), -1.15 - i * 0.17, 0);
+box(0.14, 1.2, 0.14, '#8a5a3b', 17, 6.55, -4.9);
+const parolGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: bulbHalo, color: '#ffc457', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+parolGlow.scale.setScalar(5); parol.add(parolGlow);
+
+// Lights are off by day; they switch on as it gets dark. The pattern changes every 4 seconds
+function blinkBulbs(t) {
+  const power = THREE.MathUtils.smoothstep(dayMix, 0.35, 0.7);
+  const mode = Math.floor(t / 4) % 4, step = Math.floor(t * 6), colors = glowGeo.attributes.color;
+  bulbs.forEach((b, i) => {
+    const on = mode === 0 ? (i + Math.floor(t * 2)) % 2 === 0   // salitan
+      : mode === 1 ? (i - step * 2 + 100000) % 8 < 3            // habulan
+      : mode === 2 ? Math.floor(t * 2.5) % 2 === 0              // sabay-sabay
+      : (i * 7 + step) % 5 < 2;                                 // kislap
+    const lit = (b.always ? 1 : power) * (on ? 1 : 0.15);
+    b.m.material.color.copy(b.color).multiplyScalar(0.4 + 0.6 * lit); // 0.4 = unlit glass
+    colors.setXYZ(i, b.color.r * lit, b.color.g * lit, b.color.b * lit);
+  });
+  colors.needsUpdate = true;
+  parolGlow.visible = power > 0;
+  parolGlow.material.opacity = power * (0.6 + 0.15 * Math.sin(t * 3));
+  for (const p of parolParts) p.m.material.color.copy(p.color).multiplyScalar(0.55 + 0.45 * power);
+}
+// Table and two chairs inside
+solid(1.6, 0.9, 1, '#8a5a3b', 17, 0.45, -9.8);
+for (const x of [15, 19]) {
+  solid(0.9, 0.7, 0.9, '#a8713f', x, 0.35, -9.6);
+  box(0.9, 1, 0.15, '#8a5a3b', x, 1.2, -10.05);
+}
+flat(10, 1.8, '#d9cfb8', 7, -3);
+flat(1.8, 3, '#d9cfb8', 17, -3.5);
+// Pond
+// Swimming pool: moving waves, tiled floor seen through the water, sky reflection
+const waterTime = { value: 0 }, waterNight = { value: 0 };
+const water = new THREE.Mesh(new THREE.PlaneGeometry(10, 8, 80, 64).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+  uniforms: { time: waterTime, night: waterNight },
+  vertexShader: `uniform float time; varying vec3 wp;
+    void main() {
+      vec4 p = modelMatrix * vec4(position, 1.0);
+      p.y += 0.015 * (sin(p.x * 2.1 + time * 1.7) + sin(p.z * 2.7 - time * 1.3));
+      wp = p.xyz; gl_Position = projectionMatrix * viewMatrix * p;
+    }`,
+  fragmentShader: `uniform float time, night; varying vec3 wp;
+    void main() {
+      vec2 p = wp.xz;
+      vec2 slope = vec2(0.0);
+      slope += vec2(0.8, 0.6) * cos(dot(p, vec2(0.8, 0.6)) * 3.0 + time * 1.8) * 0.07;
+      slope += vec2(-0.5, 0.86) * cos(dot(p, vec2(-0.5, 0.86)) * 4.7 + time * 2.3) * 0.05;
+      slope += vec2(0.96, -0.28) * cos(dot(p, vec2(0.96, -0.28)) * 8.0 + time * 3.1) * 0.03;
+      vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+      vec3 eye = normalize(cameraPosition - wp);
+      vec2 q = p * 2.4 + slope * 4.0;
+      float c = sin(q.x + sin(q.y + time * 1.4)) + sin(q.y + sin(q.x - time * 1.1));
+      float fresnel = 0.08 + 0.8 * pow(1.0 - max(dot(n, eye), 0.0), 3.0);
+      vec3 color = mix(vec3(0.08, 0.6, 0.85), vec3(0.7, 0.87, 1.0), fresnel);
+      color += pow(1.0 - min(abs(c), 1.0), 5.0) * 0.22;
+      float shine = pow(max(dot(reflect(-eye, n), normalize(vec3(0.45, 0.8, 0.5))), 0.0), 120.0);
+      color += shine * 0.8;
+      gl_FragColor = vec4(color * mix(vec3(1.0), vec3(0.2, 0.3, 0.55), night), clamp(0.42 + fresnel * 0.5 + shine, 0.0, 0.95));
+    }`,
+  transparent: true, depthWrite: false
+}));
+water.position.set(-17, -0.12, 11);
+scene.add(water);
+for (const [w, d, x, z] of [[10.8, 0.4, -17, 6.8], [10.8, 0.4, -17, 15.2], [0.4, 8, -22.2, 11], [0.4, 8, -11.8, 11]])
+  flat(w, d, '#f4f1e8', x, z, 0.12);
+for (const z of [10.6, 11.4]) { // hagdan
+  box(0.08, 1.7, 0.08, '#cfd8dc', -12.15, -0.1, z); box(0.08, 0.7, 0.08, '#cfd8dc', -11.75, 0.45, z);
+  box(0.48, 0.08, 0.08, '#cfd8dc', -11.95, 0.78, z);
+}
+for (const y of [-0.65, -0.35, -0.05]) box(0.1, 0.08, 0.8, '#cfd8dc', -12.15, y, 11);
+
+// Dig the pool: the ground becomes four pieces around a hole, plus a tiled floor and walls
+scene.remove(blocks[0].mesh); blocks.length = 0;
+for (const [w, d, x, z] of [[80, 47, 0, -16.5], [80, 25, 0, 27.5], [18, 8, -31, 11], [52, 8, 14, 11]]) {
+  const map = grass.clone(); map.repeat.set(w / 32, d / 32); map.needsUpdate = true;
+  const mesh = box(w, 1, d, '#ffffff', x, -0.5, z);
+  mesh.material = [soil, soil, new THREE.MeshLambertMaterial({ map }), soil, soil, soil];
+  mesh.castShadow = false;
+  blocks.push({ mesh, w, d });
+}
+function tiles(w, h, d, x, y, z, across, down) {
+  const map = canvasTexture(32, 32, g => {
+    g.fillStyle = '#e8fbff'; g.fillRect(0, 0, 32, 32);
+    g.fillStyle = '#4fc3dc'; g.fillRect(1, 1, 30, 30);
+  });
+  map.wrapS = map.wrapT = THREE.RepeatWrapping; map.repeat.set(across, down);
+  const m = box(w, h, d, '#ffffff', x, y, z);
+  m.material = new THREE.MeshLambertMaterial({ map }); m.castShadow = false;
+  return m;
+}
+blocks.push({ mesh: tiles(10, 1, 8, -17, -1.45, 11, 16, 13), w: 10, d: 8 }); // floor top is -0.95
+for (const z of [7.03, 14.97]) tiles(10, 0.95, 0.06, -17, -0.475, z, 16, 2);
+for (const x of [-21.97, -12.03]) tiles(0.06, 0.95, 8, x, -0.475, 11, 13, 2);
+// Benches and lamp posts along the path
+for (const x of [-4, 4]) {
+  solid(0.8, 0.5, 2.4, '#a8713f', x, 0.45, -2);
+  box(0.2, 0.8, 2.4, '#8a5a3b', x + Math.sign(x) * 0.4, 1.05, -2);
+}
+const glass = [];
+for (const x of [-3, 3]) for (const z of [-10, 5]) {
+  solids.push([x, z, 0.125, 0.125]);
+  const dark = '#263238', gold = '#d4a84b';
+  box(0.6, 0.2, 0.6, dark, x, 0.1, z); box(0.4, 0.35, 0.4, dark, x, 0.37, z);
+  box(0.18, 2.5, 0.18, dark, x, 1.75, z);
+  for (const y of [0.6, 1.9, 2.85]) box(0.3, 0.1, 0.3, gold, x, y, z);
+  for (const k of [-1, 1]) { // palamuting braso
+    box(0.3, 0.07, 0.07, dark, x + k * 0.22, 2.7, z); box(0.07, 0.22, 0.07, dark, x + k * 0.36, 2.8, z);
+  }
+  box(0.5, 0.1, 0.5, dark, x, 3, z);
+  const pane = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.55, 0.42), new THREE.MeshBasicMaterial({ fog: false }));
+  pane.position.set(x, 3.32, z); scene.add(pane); glass.push(pane);
+  for (const dx of [-0.23, 0.23]) for (const dz of [-0.23, 0.23]) box(0.06, 0.58, 0.06, dark, x + dx, 3.32, z + dz);
+  box(0.72, 0.1, 0.72, dark, x, 3.66, z); box(0.46, 0.14, 0.46, dark, x, 3.78, z);
+  box(0.14, 0.18, 0.14, gold, x, 3.93, z);
+}
+// More trees
+for (const [x, z] of [[-26, -14], [-22, 24], [24, 14], [28, -22], [8, 27], [-30, 2]]) {
+  solids.push([x, z, 0.5, 0.5]);
+  tree(x, z, 2.6, [[0, 4.2, 0, 1.9], [-1.3, 3.4, 0.5, 1.1], [1.3, 3.5, -0.6, 1.2], [0, 5.5, 0, 1.2]]);
+}
+// ----- Picnic blanket, basket and grill -----
+const gingham = canvasTexture(14, 11, g => {
+  for (let x = 0; x < 14; x++) for (let y = 0; y < 11; y++) {
+    g.fillStyle = ['#fffaf0', '#f27d7d', '#c1272d'][(x % 2) + (y % 2)]; g.fillRect(x, y, 1, 1);
+  }
+});
+gingham.magFilter = THREE.NearestFilter;
+function round(top, bottom, h, color, x, y, z, sides = 16) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(top, bottom, h, sides), new THREE.MeshLambertMaterial({ color }));
+  m.position.set(x, y, z); m.castShadow = m.receiveShadow = true;
+  scene.add(m);
+  return m;
+}
+box(7, 0.04, 5.5, '#fff4d6', -7.3, 0.03, 9.8); // puting gilid
+box(6.6, 0.04, 5.1, '#ffffff', -7.3, 0.055, 9.8).material = new THREE.MeshLambertMaterial({ map: gingham });
+for (let k = 0; k <= 27; k++) // palawit
+  for (const z of [6.95, 12.65]) box(0.07, 0.03, 0.22, '#c1272d', -10.75 + k * 0.255, 0.03, z);
+// mababang mesa
+box(2.6, 0.12, 1.5, '#b97a45', -7.3, 0.5, 9.8);
+for (const k of [-1, 1]) for (const n of [-1, 1]) box(0.12, 0.4, 0.12, '#8a5a3b', -7.3 + k * 1.15, 0.27, 9.8 + n * 0.6);
+box(2.62, 0.02, 0.5, '#fff4d6', -7.3, 0.57, 9.8);
+// cake na may strawberry at kandila
+round(0.42, 0.42, 0.04, '#ffffff', -8.05, 0.6, 9.8);
+round(0.34, 0.34, 0.22, '#f8bbd0', -8.05, 0.73, 9.8); round(0.35, 0.35, 0.06, '#ffffff', -8.05, 0.87, 9.8);
+for (let k = 0; k < 6; k++) round(0.02, 0.07, 0.11, '#e53935', -8.05 + Math.cos(k * 1.05) * 0.24, 0.95, 9.8 + Math.sin(k * 1.05) * 0.24, 8);
+box(0.04, 0.2, 0.04, '#4fc3f7', -8.05, 1, 9.8); box(0.06, 0.08, 0.06, '#ffca28', -8.05, 1.14, 9.8);
+// pizza
+round(0.46, 0.46, 0.06, '#e0a355', -7.1, 0.61, 9.8); round(0.38, 0.38, 0.03, '#ffd54f', -7.1, 0.65, 9.8);
+for (let k = 0; k < 6; k++) round(0.07, 0.07, 0.02, '#c62828', -7.1 + Math.cos(k * 1.05) * 0.23, 0.675, 9.8 + Math.sin(k * 1.05) * 0.23, 8);
+// pitsel ng juice at baso
+round(0.17, 0.2, 0.55, '#ffb300', -6.35, 0.84, 9.55); box(0.07, 0.3, 0.07, '#cfe8ef', -6.1, 0.86, 9.55);
+for (const [x, z] of [[-6.4, 10.15], [-6.1, 9.95]]) { round(0.1, 0.08, 0.24, '#ff8f00', x, 0.69, z); box(0.025, 0.25, 0.025, '#e53935', x + 0.03, 0.87, z); }
+// Basket: hinabing kahoy, may tela, pagkain at hawakan. Naka-grupo para mabuhat.
+const basketModel = new THREE.Group(); basketModel.position.set(-9.4, 0.06, 8.6); scene.add(basketModel);
+{
+  const weave = canvasTexture(64, 32, g => {
+    g.fillStyle = '#7a4a24'; g.fillRect(0, 0, 64, 32);
+    for (let row = 0; row < 8; row++) for (let col = -1; col < 8; col++) {
+      const x = col * 8 + (row % 2) * 4;
+      g.fillStyle = '#c98d4b'; g.fillRect(x + 1, row * 4, 6, 3);
+      g.fillStyle = '#e6b473'; g.fillRect(x + 2, row * 4, 4, 1);
+    }
+  });
+  weave.magFilter = THREE.NearestFilter; weave.wrapS = THREE.RepeatWrapping; weave.repeat.set(3, 1);
+  const paint = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
+  const add = (geo, mat, x, y, z) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z); m.castShadow = m.receiveShadow = true;
+    basketModel.add(m);
+    return m;
+  };
+  const ring = (radius, thick, color, y) => add(new THREE.TorusGeometry(radius, thick, 8, 40), paint(color), 0, y, 0).rotation.x = Math.PI / 2;
+  const woven = paint('#ffffff', { map: weave });
+  add(new THREE.CylinderGeometry(0.7, 0.52, 0.52, 28, 1, true), woven, 0, 0.28, 0);
+  add(new THREE.CylinderGeometry(0.52, 0.52, 0.04, 28), paint('#8a5a3b'), 0, 0.04, 0);
+  ring(0.53, 0.045, '#8a5a3b', 0.05); ring(0.62, 0.025, '#a86f3c', 0.3);
+  ring(0.71, 0.065, '#a86f3c', 0.55); ring(0.715, 0.028, '#e6b473', 0.6);
+  // telang gingham sa loob, may nakalawit sa harap at likod
+  const cloth = paint('#ffffff', { map: gingham, side: THREE.DoubleSide });
+  add(new THREE.CircleGeometry(0.68, 28), cloth, 0, 0.53, 0).rotation.x = -Math.PI / 2;
+  for (const k of [-1, 1]) {
+    const flap = add(new THREE.CircleGeometry(0.34, 3, -Math.PI / 2 - Math.PI / 3, Math.PI * 2 / 3), cloth, 0, 0.62, k * 0.79);
+    flap.rotation.x = -k * 0.12;
+  }
+  // hawakan na may balot, at pulang laso
+  add(new THREE.TorusGeometry(0.69, 0.055, 8, 32, Math.PI), paint('#8a5a3b'), 0, 0.56, 0);
+  for (let k = 3; k <= 9; k++) {
+    const a = k * Math.PI / 12;
+    add(new THREE.TorusGeometry(0.063, 0.022, 6, 12), paint('#e6b473'), Math.cos(a) * 0.69, 0.56 + Math.sin(a) * 0.69, 0)
+      .rotation.set(Math.PI / 2, a, 0, 'ZXY');
+  }
+  for (const k of [-1, 1]) {
+    add(new THREE.SphereGeometry(0.11, 10, 8), paint('#e53935'), 0.66 + k * 0.09, 0.82, 0.07).scale.set(1, 0.65, 0.45);
+    add(new THREE.BoxGeometry(0.05, 0.22, 0.02), paint('#e53935'), 0.66 + k * 0.06, 0.69, 0.09).rotation.z = k * 0.35;
+  }
+  add(new THREE.SphereGeometry(0.055, 8, 6), paint('#b71c1c'), 0.66, 0.82, 0.1);
+  // tinapay (baguette) na may hiwa
+  for (const [x, z, tilt] of [[-0.36, -0.12, 0.45], [-0.18, 0.22, 0.2]]) {
+    const loaf = new THREE.Group(); loaf.position.set(x, 0.86, z); loaf.rotation.z = tilt; basketModel.add(loaf);
+    const crust = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.62, 4, 10), paint('#dc9a4e')); crust.castShadow = true; loaf.add(crust);
+    for (const y of [-0.05, 0.15, 0.33]) box(0.16, 0.035, 0.03, '#f6d9a0', 0, y, 0.11, loaf).rotation.z = 0.5;
+  }
+  // prutas
+  for (const [x, z, c] of [[0.24, -0.26, '#e53935'], [0.46, 0.04, '#8bc34a'], [0.22, 0.28, '#fb8c00']]) {
+    add(new THREE.SphereGeometry(0.17, 14, 10), paint(c), x, 0.7, z);
+    add(new THREE.BoxGeometry(0.025, 0.09, 0.025), paint('#5d4037'), x, 0.89, z);
+    add(new THREE.SphereGeometry(0.06, 8, 6), paint('#388e3c'), x + 0.07, 0.89, z).scale.set(1.3, 0.3, 0.7);
+  }
+  // bote ng juice
+  add(new THREE.CylinderGeometry(0.11, 0.11, 0.46, 12), paint('#ff9800'), 0.02, 0.78, -0.36);
+  add(new THREE.CylinderGeometry(0.05, 0.09, 0.14, 12), paint('#ffb74d'), 0.02, 1.08, -0.36);
+  add(new THREE.CylinderGeometry(0.055, 0.055, 0.06, 12), paint('#ffffff'), 0.02, 1.18, -0.36);
+}
+// mga plato na may sandwich
+for (const [x, z] of [[-9.1, 11], [-5.6, 11], [-5.5, 8.7]]) {
+  round(0.48, 0.4, 0.05, '#ffffff', x, 0.11, z);
+  for (const [y, h, c] of [[0.19, 0.1, '#e8b86d'], [0.27, 0.06, '#66bb6a'], [0.33, 0.06, '#e57373'], [0.41, 0.1, '#e8b86d']]) box(0.46, h, 0.46, c, x, y, z).rotation.y = 0.4;
+}
+// pakwan
+for (let k = 0; k < 3; k++) {
+  const x = -7.9 + k * 0.55;
+  for (const [w, h, y, c] of [[0.46, 0.08, 0.12, '#2e7d32'], [0.42, 0.05, 0.185, '#e8f5e9'], [0.36, 0.14, 0.28, '#ef3e4a'], [0.2, 0.12, 0.41, '#ef3e4a']]) box(w, h, 0.16, c, x, y, 11.7);
+  for (const dx of [-0.08, 0.07]) box(0.035, 0.05, 0.02, '#212121', x + dx, 0.3, 11.79);
+}
+// mga unan
+for (const [x, z, c, turn] of [[-10.1, 10, '#42a5f5', 0.2], [-7.4, 7.7, '#ffca28', -0.15], [-4.6, 9.9, '#ab47bc', -0.25]]) {
+  const pillow = new THREE.Mesh(new THREE.SphereGeometry(0.5, 14, 10), new THREE.MeshLambertMaterial({ color: c }));
+  pillow.scale.set(1, 0.34, 1.25); pillow.position.set(x, 0.24, z); pillow.rotation.y = turn; pillow.castShadow = true;
+  scene.add(pillow);
+}
+// malaking payong
+solids.push([-10.2, 12, 0.1, 0.1]);
+round(0.07, 0.07, 3.4, '#eceff1', -10.2, 1.7, 12, 8);
+for (let k = 0; k < 8; k++) {
+  const slice = new THREE.Mesh(new THREE.ConeGeometry(2, 0.75, 3, 1, true, k * Math.PI / 4, Math.PI / 4), new THREE.MeshLambertMaterial({ color: k % 2 ? '#fffaf0' : '#e53935', side: THREE.DoubleSide }));
+  slice.position.set(-10.2, 3.45, 12); slice.castShadow = true; scene.add(slice);
+}
+round(0.1, 0.1, 0.16, '#ffca28', -10.2, 3.9, 12, 8);
+// bulaklak sa plorera
+round(0.1, 0.14, 0.3, '#4fc3f7', -6.5, 0.71, 9.25);
+for (const [dx, y, c] of [[-0.12, 1.08, '#ff6b8b'], [0.02, 1.18, '#ffd23f'], [0.13, 1.05, '#9d7bff']]) { box(0.025, 0.3, 0.025, '#388e3c', -6.5 + dx / 2, 0.95, 9.25); box(0.13, 0.11, 0.13, c, -6.5 + dx, y, 9.25); }
+const GX = -7, GZ = 13.8;
+solids.push([GX, GZ, 0.9, 0.5]);
+for (const x of [-0.75, 0.75]) for (const z of [-0.35, 0.35]) box(0.1, 0.8, 0.1, '#263238', GX + x, 0.4, GZ + z);
+box(1.8, 0.12, 1, '#37474f', GX, 0.82, GZ);
+for (const k of [-1, 1]) { box(1.8, 0.28, 0.08, '#37474f', GX, 1, GZ + k * 0.46); box(0.08, 0.28, 1, '#37474f', GX + k * 0.86, 1, GZ); }
+const coals = Array.from({ length: 14 }, (_, i) => {
+  const m = box(0.2, 0.12, 0.3, '#ff5722', GX - 0.66 + (i % 7) * 0.22, 0.93, GZ - 0.18 + Math.floor(i / 7) * 0.36);
+  m.material = new THREE.MeshBasicMaterial({ color: '#ff5722' });
+  return m;
+});
+for (let i = 0; i < 9; i++) box(0.03, 0.03, 0.96, '#b0bec5', GX - 0.72 + i * 0.18, 1.14, GZ);
+for (let i = 0; i < 4; i++) { // barbecue
+  const x = GX - 0.54 + i * 0.36;
+  box(0.04, 0.04, 1.15, '#e0c097', x, 1.19, GZ + 0.05);
+  for (let j = 0; j < 3; j++) box(0.19, 0.13, 0.17, j % 2 ? '#a0451f' : '#6d2c12', x, 1.22, GZ - 0.25 + j * 0.2);
+}
+const smoke = Array.from({ length: 18 }, () => {
+  const p = new THREE.Sprite(new THREE.SpriteMaterial({ map: bulbHalo, color: '#d5d8dc', transparent: true, depthWrite: false }));
+  scene.add(p);
+  return p;
+});
+
+// Leaves sway in the breeze; lamp glass is pale by day and warm at night
+const paneDay = new THREE.Color('#b9cdd3'), paneNight = new THREE.Color('#fff0b0');
+function updateScenery(t) {
+  smoke.forEach((p, i) => { // each puff rises, grows and fades, then starts again
+    const life = (t * 0.28 + i / smoke.length) % 1;
+    p.position.set(GX + Math.sin(i * 2.4) * 0.45 * (1 - life) + life * life * 0.9 + Math.sin(t * 1.5 + i) * 0.12 * life, 1.3 + life * 2.8, GZ + Math.cos(i * 1.7) * 0.25);
+    p.scale.setScalar(0.35 + life * 1.4);
+    p.material.opacity = Math.min(1, life * 6) * (1 - life) * 0.75;
+  });
+  coals.forEach((c, i) => c.material.color.setHSL(0.04, 1, 0.38 + 0.18 * Math.sin(t * 5 + i * 2)));
+  crowns.forEach((c, i) => c.rotation.set(Math.sin(t * 0.9 + i) * 0.018, 0, Math.sin(t * 1.3 + i * 2) * 0.022));
+  for (const g of glass) g.material.color.copy(paneDay).lerp(paneNight, dayMix);
+}
+
+// ----- Sky, clouds and faraway islands -----
+const sky = new THREE.Mesh(new THREE.SphereGeometry(180, 24, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false,
+  vertexShader: 'varying float h; void main() { h = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  uniforms: { low: { value: new THREE.Vector3(0.804, 0.933, 1.0) }, high: { value: new THREE.Vector3(0.22, 0.56, 0.93) } },
+  fragmentShader: `varying float h; uniform vec3 low, high;
+    void main() {
+      gl_FragColor = vec4(mix(low, high, pow(clamp(h, 0.0, 1.0), 0.55)), 1.0);
+    }`
+}));
+sky.renderOrder = -1;
+scene.add(sky);
+const cloudPaint = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.92, fog: false });
+const clouds = Array.from({ length: 14 }, (_, i) => {
+  const cloud = new THREE.Group();
+  for (const [w, h, x, y] of [[10, 2, 0, 0], [6, 2, -2, 1.6], [5, 1.6, 6, 0.3]]) {
+    const puff = new THREE.Mesh(new THREE.BoxGeometry(w, h, 4), cloudPaint);
+    puff.position.set(x, y, 0); cloud.add(puff);
+  }
+  const angle = i / 14 * Math.PI * 2;
+  cloud.position.set(Math.cos(angle) * (65 + Math.random() * 45), 22 + Math.random() * 20, Math.sin(angle) * (65 + Math.random() * 45));
+  scene.add(cloud);
+  return cloud;
+});
+for (const [x, y, z, k] of [[-70, -6, -55, 1.4], [62, 4, -70, 1], [80, -10, 30, 1.2], [-75, 8, 40, 0.8], [15, -4, 90, 1]]) {
+  const isle = new THREE.Group();
+  box(14, 2, 14, '#72c04a', 0, 0, 0, isle);
+  box(11, 3, 11, '#9b6b43', 0, -2.5, 0, isle);
+  box(6, 4, 6, '#777a82', 0, -6, 0, isle);
+  box(1, 3, 1, '#8a5a3b', 2, 2.5, -1, isle);
+  box(4, 3, 4, '#3f9e45', 2, 5, -1, isle);
+  isle.traverse(o => { o.castShadow = o.receiveShadow = false; });
+  isle.position.set(x, y, z); isle.scale.setScalar(k);
+  scene.add(isle);
+}
+
+// ----- Big video screen -----
+const SCREEN = { z: -16, w: 14, h: 7.875, y: 1.4 };
+const screenMid = SCREEN.y + SCREEN.h / 2;
+box(SCREEN.w + 0.6, SCREEN.h + 0.6, 0.4, '#27335c', 0, screenMid, SCREEN.z - 0.25);
+for (const [w, h, x, y] of [[15.2, 0.3, 0, SCREEN.y + SCREEN.h + 0.45], [15.2, 0.3, 0, SCREEN.y - 0.45], [0.3, 8.6, -7.45, screenMid], [0.3, 8.6, 7.45, screenMid]])
+  box(w, h, 0.6, '#ffc93c', x, y, SCREEN.z - 0.25);
+box(0.5, SCREEN.y, 0.5, '#37474f', -5, SCREEN.y / 2, SCREEN.z - 0.25);
+box(0.5, SCREEN.y, 0.5, '#37474f', 5, SCREEN.y / 2, SCREEN.z - 0.25);
+// Default na picture ng TV: pagbati sa Pasko na may kumukutitap na ilaw at mga sticker
+const tvSnow = Array.from({ length: 90 }, () => [Math.random() * 640, Math.random() * 360, 1 + Math.random() * 2]);
+const tvStickers = [ // emoji, x, y, laki, tagilid
+  ['🎅', 78, 92, 40, -0.2], ['🎄', 562, 90, 40, 0.18], ['⛄', 76, 268, 40, 0.15], ['🎁', 564, 270, 40, -0.16],
+  ['🔔', 170, 62, 24, 0.25], ['⭐', 470, 60, 24, -0.2], ['🍬', 162, 300, 24, -0.25], ['🦌', 478, 300, 24, 0.2],
+];
+function drawTv(g, step) {
+  const sky = g.createLinearGradient(0, 0, 0, 360);
+  sky.addColorStop(0, '#0d1b4c'); sky.addColorStop(0.55, '#7a1630'); sky.addColorStop(1, '#3d0a1c');
+  g.fillStyle = sky; g.fillRect(0, 0, 640, 360);
+  g.fillStyle = '#ffffff';
+  for (const [x, y, r] of tvSnow) { g.beginPath(); g.arc(x, (y + step * r * 2) % 360, r, 0, 7); g.fill(); }
+
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  const words = (text, y, size, color) => {
+    g.font = `700 ${size}px Fredoka, "Trebuchet MS", sans-serif`;
+    g.lineWidth = size / 5; g.strokeStyle = '#3d0a1c'; g.strokeText(text, 320, y, 500);
+    g.fillStyle = color; g.fillText(text, 320, y, 500);
+  };
+  words('MERRY', 108, 58, '#ffffff');
+  words('CHRISTMAS', 166, 66, '#ffd23f');
+  words('and Happy New Year!', 228, 38, '#8dffb0');
+  words('▶ Lumapit at pindutin ang E', 300, 18, '#ffffff');
+
+  for (const [icon, x, y, size, tilt] of tvStickers) {
+    g.save(); g.translate(x, y); g.rotate(tilt + (step % 4 < 2 ? 0.05 : -0.05));
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(0, 0, size * 0.85, 0, 7); g.fill();
+    g.lineWidth = 3; g.strokeStyle = '#ffc93c'; g.stroke();
+    g.fillStyle = '#000000'; g.font = `${size}px sans-serif`; g.fillText(icon, 0, 2);
+    g.restore();
+  }
+
+  // Ilaw ilaw paikot sa gilid
+  const lamps = [];
+  for (let x = 16; x <= 624; x += 32) lamps.push([x, 16]);
+  for (let y = 49; y < 344; y += 33) lamps.push([624, y]);
+  for (let x = 624; x >= 16; x -= 32) lamps.push([x, 344]);
+  for (let y = 311; y > 16; y -= 33) lamps.push([16, y]);
+  lamps.forEach(([x, y], i) => {
+    const color = bulbColors[i % bulbColors.length], on = (i + step) % 3 !== 0;
+    g.save(); g.shadowColor = color; g.shadowBlur = on ? 22 : 0; g.globalAlpha = on ? 1 : 0.35;
+    g.fillStyle = color; g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill();
+    if (on) { g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x - 2, y - 2, 2.5, 0, 7); g.fill(); }
+    g.restore();
+  });
+}
+let tvStep = 0;
+const idleTexture = canvasTexture(1280, 720, g => { g.scale(2, 2); drawTv(g, 0); });
+setInterval(() => {
+  if (videoOn || document.hidden) return;
+  drawTv(idleTexture.image.getContext('2d'), ++tvStep);
+  idleTexture.needsUpdate = true;
+}, 300);
+const panelMesh = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN.w, SCREEN.h), new THREE.MeshBasicMaterial({ map: idleTexture, fog: false }));
+panelMesh.position.set(0, screenMid, SCREEN.z);
+scene.add(panelMesh);
+const idleMaterial = panelMesh.material;
+const holeMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, opacity: 0, blending: THREE.NoBlending, fog: false });
+
+let audioCtx;
+function beep(...notes) {
+  try {
+    audioCtx ??= new AudioContext(); audioCtx.resume();
+    notes.forEach((f, i) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime + i * 0.08;
+      o.type = 'square'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.04, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + 0.13);
+    });
+  } catch {}
+}
+let coyote = 0, buffer = 0, running = false, sprintOn = false;
+try { sprintOn = localStorage.getItem('sprint') === '1'; } catch {}
+
+// ----- Blocky character (feet at y = 0) -----
+const player = new THREE.Group();
+scene.add(player);
+box(0.9, 0.9, 0.5, '#1e88e5', 0, 1.15, 0, player);
+box(0.6, 0.6, 0.6, '#ffcc80', 0, 1.9, 0, player);
+box(0.1, 0.1, 0.05, '#14213d', -0.13, 1.95, 0.32, player);
+box(0.1, 0.1, 0.05, '#14213d', 0.13, 1.95, 0.32, player);
+box(0.24, 0.06, 0.05, '#a0522d', 0, 1.76, 0.32, player);
+box(0.68, 0.2, 0.68, '#4a2f22', 0, 2.24, 0, player);
+box(0.68, 0.4, 0.14, '#4a2f22', 0, 1.99, -0.29, player);
+box(0.92, 0.12, 0.52, '#27335c', 0, 0.74, 0, player);
+function limb(x, y, color) {
+  const pivot = new THREE.Group();
+  pivot.position.set(x, y, 0);
+  player.add(pivot);
+  box(0.35, 0.75, 0.4, color, 0, -0.35, 0, pivot);
+  if (y < 1) box(0.38, 0.18, 0.5, '#f2f2f2', 0, -0.63, 0.04, pivot); // shoes
+  else { // sleeves share the shirt material, so they follow the player color
+    const sleeve = box(0.39, 0.32, 0.44, '#1e88e5', 0, -0.1, 0, pivot);
+    sleeve.material = player.children[0].material;
+    sleeve.userData.shirt = true;
+  }
+  return pivot;
+}
+const limbs = [limb(-0.23, 0.72, '#37474f'), limb(0.23, 0.72, '#37474f'),
+               limb(0.65, 1.55, '#ffcc80'), limb(-0.65, 1.55, '#ffcc80')];
+
+// ----- Tindahan ng parrot (₱0) -----
+const SHOP = { x: 9, z: 3 };
+let myParrot = false, myFast = false;
+try { myParrot = localStorage.getItem('parrot') === '1'; } catch {}
+function parrotModel() {
+  const g = new THREE.Group(); scene.add(g);
+  box(0.24, 0.3, 0.22, '#2ecc40', 0, 0.2, 0, g);
+  box(0.22, 0.2, 0.22, '#e53935', 0, 0.44, 0.03, g);
+  box(0.08, 0.09, 0.1, '#ffb300', 0, 0.42, 0.18, g);
+  for (const k of [-1, 1]) {
+    box(0.04, 0.05, 0.02, '#14213d', k * 0.07, 0.48, 0.145, g);
+    box(0.05, 0.08, 0.05, '#ffb300', k * 0.06, 0.03, 0, g);
+  }
+  box(0.1, 0.34, 0.06, '#1e88e5', 0, 0.02, -0.17, g).rotation.x = 0.6;
+  g.userData.wings = [-1, 1].map(k => {
+    const w = new THREE.Group(); w.position.set(k * 0.13, 0.32, 0); g.add(w);
+    box(0.05, 0.26, 0.18, '#1e88e5', k * 0.02, -0.12, 0, w);
+    w.userData.side = k;
+    return w;
+  });
+  return g;
+}
+{
+  const { x, z } = SHOP;
+  solid(3, 0.95, 0.6, '#8a5a3b', x, 0.475, z + 0.6);
+  box(3.2, 0.1, 0.8, '#d7a86e', x, 1, z + 0.6);
+  for (const dx of [-1.5, 1.5]) for (const dz of [-0.9, 0.8]) box(0.12, 3, 0.12, '#7a4a2b', x + dx, 1.5, z + dz);
+  for (let i = 0; i < 7; i++) box(0.5, 0.18, 2.3, i % 2 ? '#fffaf0' : '#e53935', x - 1.5 + i * 0.5, 3.05, z);
+  // Si Aling Nena, ang tindera
+  solids.push([x, z - 0.4, 0.45, 0.3]);
+  box(0.9, 0.9, 0.5, '#8e44ad', x, 1.15, z - 0.4);
+  box(0.6, 0.6, 0.6, '#e0ac7e', x, 1.9, z - 0.4);
+  box(0.68, 0.22, 0.68, '#2b1b12', x, 2.25, z - 0.4);
+  box(0.3, 0.3, 0.3, '#2b1b12', x, 2.45, z - 0.6);
+  for (const k of [-1, 1]) {
+    box(0.1, 0.1, 0.05, '#14213d', x + k * 0.13, 1.95, z - 0.08);
+    box(0.35, 0.75, 0.4, '#e0ac7e', x + k * 0.65, 1.2, z - 0.4);
+    box(0.35, 0.75, 0.4, '#37474f', x + k * 0.23, 0.37, z - 0.4);
+  }
+  box(0.24, 0.06, 0.05, '#c0392b', x, 1.76, z - 0.08);
+  parrotModel().position.set(x + 1.1, 1.05, z + 0.6); // naka-display
+}
+const parrots = new Map(); // player id -> parrot
+const perch = new THREE.Vector3();
+function placeParrot(id, body, has, fast, dt) {
+  let p = parrots.get(id);
+  if (!has) { if (p) { scene.remove(p.mesh); parrots.delete(id); } return; }
+  if (!p) parrots.set(id, p = { mesh: parrotModel(), away: false, t: 0 });
+  p.t += dt;
+  body.updateWorldMatrix(true, false);
+  perch.set(-0.52, body.children[0].position.y + 0.5, 0).applyMatrix4(body.matrixWorld);
+  const at = p.mesh.position;
+  if (fast && !p.away) { p.away = true; p.wait = 0.4; at.copy(perch); } // bumitaw sa balikat
+  if (p.away) { // habang tumatakbo ka, mabagal na humahabol; pagtigil mo, bibilis
+    const goal = perch.clone();
+    if (fast) goal.y += 0.6 + Math.sin(p.t * 7) * 0.12;
+    const dist = at.distanceTo(goal), step = 10.5 * dt; // kasing-bilis ng takbo ng player
+    p.wait -= dt;
+    if (!fast && dist <= step) p.away = false;
+    else if (dist > 0 && !(fast && p.wait > 0)) at.lerp(goal, Math.min(1, step / dist));
+  }
+  if (!p.away) at.copy(perch);
+  p.mesh.rotation.y = p.away ? Math.atan2(perch.x - at.x, perch.z - at.z) : body.rotation.y;
+  const flap = p.away ? (1 + Math.sin(p.t * 24)) * 0.8 : 0;
+  for (const w of p.mesh.userData.wings) w.rotation.z = w.userData.side * flap;
+  p.mesh.visible = body.visible || p.away;
+}
+function updateParrots(dt) {
+  placeParrot('me', player, joined && myParrot, myFast, dt);
+  for (const [id, o] of others) placeParrot(id, o.body, o.t.pr, o.t.f, dt);
+  for (const [id, p] of parrots) if (id !== 'me' && !others.has(id)) { scene.remove(p.mesh); parrots.delete(id); }
+}
+const nearShop = () => Math.hypot(pos.x - SHOP.x, pos.z - SHOP.z - 1.5) < 1.8;
+const shopLabel = () => myParrot ? 'Isauli ang parrot' : 'Bumili ng parrot (₱0)';
+function buyParrot() {
+  myParrot = !myParrot;
+  try { localStorage.setItem('parrot', myParrot ? '1' : '0'); } catch {}
+  toast(myParrot ? 'Aling Nena: Libre lang yan, ₱0! Alagaan mo ha.' : 'Aling Nena: Sige, ako muna ang mag-aalaga.');
+}
+
+// ----- Input -----
+const keys = {};
+let jumpPressed = false, restartPressed = false, padWas = [];
+let yaw = 0, pitch = 0.4;
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  keys[e.code] = true;
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) jumpPressed = true; }
+  if (e.code === 'KeyR') restartPressed = true;
+});
+addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; endStick(); });
+const $ = id => document.getElementById(id);
+const stick = { x: 0, z: 0, id: null };
+let look = null;
+function moveStick(e) {
+  const r = $('stick').getBoundingClientRect();
+  let x = (e.clientX - r.left - r.width / 2) / 45, z = (e.clientY - r.top - r.height / 2) / 45;
+  const len = Math.max(1, Math.hypot(x, z));
+  stick.x = x / len; stick.z = z / len;
+  $('knob').style.transform = `translate(${stick.x * 35}px, ${stick.z * 35}px)`;
+}
+function endStick(e) {
+  if (e && e.pointerId !== stick.id) return;
+  stick.x = stick.z = 0; stick.id = null; $('knob').style.transform = '';
+}
+$('stick').addEventListener('pointerdown', e => { stick.id = e.pointerId; $('stick').setPointerCapture(e.pointerId); moveStick(e); });
+$('stick').addEventListener('pointermove', e => { if (e.pointerId === stick.id) moveStick(e); });
+$('stick').addEventListener('pointerup', endStick);
+$('stick').addEventListener('pointercancel', endStick);
+$('stick').addEventListener('lostpointercapture', endStick);
+$('jump').addEventListener('pointerdown', () => jumpPressed = true);
+let duckHeld = false, padDuck = false, crouching = false;
+// Slide: pindot ng arrow down habang tumatakbo
+let slideT = -1, slideDir = 0, duckWas = false, duckTap = false;
+const SLIDE = 0.8, STAND = 0.5;
+// Pagtayo sa upuan
+let standT = 0, standFrom = null;
+// Kusang pag-upo: sitArmed para hindi agad umupo ulit pagkatayo
+let sitT = 0, sitFrom = null, sitArmed = true, sitReleased = false;
+// Yuko sa ere, at paglusot sa mga bintana ng bahay: [x, z, pahalang ba ang pader]
+let airTuck = false, vault = null;
+const WINDOWS = [[14.85, -5, true], [19.15, -5, true], [17, -11, true], [13.65, -8, false], [20.35, -8, false]];
+function findVault(p, r) {
+  for (const [cx, cz, alongX] of WINDOWS) {
+    const off = alongX ? p.x - cx : p.z - cz, depth = alongX ? p.z - cz : p.x - cx;
+    const facing = alongX ? Math.cos(r) : Math.sin(r);
+    if (Math.abs(off) > 0.9 || Math.abs(depth) > 1.6 || facing * Math.sign(depth) > -0.4) continue;
+    const out = -Math.sign(depth) * 1.05;
+    return { t: 0, x: p.x, y: p.y, z: p.z, tx: alongX ? cx : cx + out, tz: alongX ? cz + out : cz };
+  }
+  return null;
+}
+const holdDuck = on => { duckHeld = on; $('duck').classList.toggle('on', on); };
+$('duck').addEventListener('pointerdown', e => { e.preventDefault(); $('duck').setPointerCapture(e.pointerId); duckTap = true; holdDuck(true); });
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) $('duck').addEventListener(t, () => holdDuck(false));
+addEventListener('blur', () => holdDuck(false));
+// Camera zoom: distance 0 means first person
+let dist = 10;
+const zoom = d => { dist = THREE.MathUtils.clamp(dist + d, 0, 20); if (d < 0 && dist < 2) dist = 0; else if (d > 0 && dist < 2) dist = 2; };
+const view = renderer.domElement, touches = new Map();
+const spread = () => { const [p, q] = [...touches.values()]; return Math.hypot(p.x - q.x, p.y - q.y); };
+view.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.sign(e.deltaY) * 1.2); }, { passive: false });
+view.addEventListener('pointerdown', e => { touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); view.setPointerCapture(e.pointerId); });
+view.addEventListener('pointermove', e => {
+  const t = touches.get(e.pointerId);
+  if (!t) return;
+  const before = touches.size === 2 ? spread() : 0;
+  const dx = e.clientX - t.x, dy = e.clientY - t.y;
+  t.x = e.clientX; t.y = e.clientY;
+  if (touches.size === 2) zoom((before - spread()) * 0.05);
+  else { yaw -= dx * 0.006; pitch += dy * 0.004; }
+});
+for (const t of ['pointerup', 'pointercancel']) view.addEventListener(t, e => touches.delete(e.pointerId));
+
+const full = $('full'), root = document.documentElement;
+const goFull = root.requestFullscreen || root.webkitRequestFullscreen;
+const fullMode = matchMedia('(display-mode: fullscreen), (display-mode: standalone)');
+const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement) || fullMode.matches || !!navigator.standalone;
+const syncFull = () => full.hidden = isFull();
+full.addEventListener('click', () => {
+  full.blur();
+  if (goFull) return Promise.resolve(goFull.call(root)).catch(() => {});
+  // Walang full screen ang Safari sa iPhone, kaya itinuturo na lang ang Add to Home Screen
+  const tip = document.createElement('li');
+  tip.textContent = 'Sa iPhone: pindutin ang Share, tapos "Add to Home Screen", at doon buksan ang laro.';
+  tip.addEventListener('animationend', e => { if (e.animationName === 'fade') tip.remove(); });
+  tip.style.animationDelay = '0s, 6s';
+  $('toasts').append(tip);
+});
+for (const t of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(t, syncFull);
+fullMode.addEventListener('change', syncFull);
+addEventListener('resize', syncFull);
+syncFull();
+
+// Paalala na i-rotate: sa touch device lang, at pag naka-portrait ang screen
+const rotateTip = $('turn'), tall = matchMedia('(orientation: portrait)');
+let stayPortrait = false;
+function syncTurn() {
+  // screen.orientation muna para hindi malito pag lumabas ang keyboard
+  const portrait = screen.orientation ? screen.orientation.type.startsWith('portrait') : tall.matches;
+  if (!portrait) stayPortrait = false;
+  rotateTip.hidden = !portrait || stayPortrait || !matchMedia('(pointer: coarse)').matches;
+}
+$('stay').addEventListener('click', () => { stayPortrait = true; syncTurn(); });
+screen.orientation?.addEventListener('change', syncTurn);
+tall.addEventListener('change', syncTurn);
+addEventListener('resize', syncTurn);
+syncTurn();
+
+const dead = v => Math.abs(v) > 0.18 ? v : 0;
+function readInput(dt) {
+  let x = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  let z = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0);
+  yaw += ((keys.KeyQ ? 1 : 0) - (keys.KeyE && !near && act.hidden ? 1 : 0)) * 2.2 * dt;
+  x += stick.x; z += stick.z;
+  let tilt = Math.hypot(stick.x, stick.z);
+  const pad = [...navigator.getGamepads()].find(Boolean);
+  padDuck = !!pad?.buttons[1]?.pressed;
+  if (pad) {
+    x += dead(pad.axes[0]); z += dead(pad.axes[1]);
+    tilt = Math.max(tilt, Math.hypot(pad.axes[0], pad.axes[1]));
+    yaw -= dead(pad.axes[2] || 0) * 2.8 * dt;
+    pitch += dead(pad.axes[3] || 0) * 1.8 * dt;
+    const now = pad.buttons.map(b => b.pressed);
+    if (now[0] && !padWas[0]) jumpPressed = true;
+    if (now[9] && !padWas[9]) restartPressed = true;
+    if (now[5]) zoom(-12 * dt);
+    if (now[4]) zoom(12 * dt);
+    padWas = now;
+  }
+  if (keys.KeyI) zoom(-12 * dt);
+  if (keys.KeyO) zoom(12 * dt);
+  pitch = THREE.MathUtils.clamp(pitch, dist ? 0.05 : -1.3, 1.3);
+  running = (sprintOn && tilt > 0.97) || keys.ShiftLeft || keys.ShiftRight;
+  $('stick').classList.toggle('run', sprintOn && Math.hypot(stick.x, stick.z) > 0.97);
+  const len = Math.max(1, Math.hypot(x, z));
+  return { x: x / len, z: z / len };
+}
+
+// ----- Game state and physics -----
+const pos = player.position;
+let vy = 0, ground = null, joined = false, ws = null, myName = '', sent = 0, taken = [], pending = '', unread = 0, myId = 0, myColor = '', myTag = null, near = false, videoOn = false;
+const hud = document.getElementById('hud'), msg = document.getElementById('msg');
+function restart() { standT = sitT = restGoal = 0; myAnim.rest = 0; vault = null; pos.set(Math.random() * 8 - 4, 0, Math.random() * 8 - 4); vy = 0; yaw = 0; player.rotation.y = Math.PI; }
+
+const R = 0.4, H = 2.2;
+const overlaps = b => {
+  const p = b.mesh.position, h = b.h ?? 1, top = p.y + h / 2;
+  return Math.abs(pos.x - p.x) < b.w / 2 + R && Math.abs(pos.z - p.z) < b.d / 2 + R &&
+         pos.y < top - 0.001 && pos.y + H > top - h;
+};
+// Smooth Roblox-style animation: every pose eases toward its target
+const ease = (speed, dt) => 1 - Math.exp(-speed * dt);
+function turn(body, goal, dt) {
+  const diff = Math.atan2(Math.sin(goal - body.rotation.y), Math.cos(goal - body.rotation.y));
+  body.rotation.y += diff * ease(14, dt);
+}
+function animate(body, a, dt, moving, airborne, duck) {
+  const parts = body.children.filter(c => c.isGroup);
+  a.time += dt;
+  a.run += ((moving ? 1 : 0) - a.run) * ease(10, dt);
+  a.air += ((airborne ? 1 : 0) - a.air) * ease(12, dt);
+  if (a.run > 0.01) a.phase += dt * 11;
+  const s = Math.sin(a.phase) * a.run;
+  const breathe = Math.sin(a.time * 2) * 0.05 * (1 - a.run);
+  const pose = [
+    [s * 0.75, -0.35, 0], [-s * 0.75, 0.25, 0],
+    [s * 0.75 + breathe, -2.9, 0.06], [-s * 0.75 - breathe, -2.9, -0.06]
+  ];
+  parts.forEach((part, i) => {
+    const [ground, air, side] = pose[i];
+    part.rotation.x = THREE.MathUtils.lerp(ground, air, a.air);
+    part.rotation.z = side * (1 + breathe * 4);
+  });
+  // Emotes blend in and out on top of the normal pose (two easing steps make an S-curve)
+  a.emoteT = Math.max(0, a.emoteT - dt);
+  a.lift += ((a.emoteT > 0 ? 1 : 0) - a.lift) * ease(22, dt);
+  a.w += (a.lift - a.w) * ease(22, dt);
+  a.point += ((a.emote === 'point' ? 1 : 0) - a.point) * ease(20, dt);
+  if (a.w > 0.001 && a.emote !== 'dance' && a.emote !== 'lol') {
+    const arm = parts[2], mix = THREE.MathUtils.lerp;
+    const wave = Math.sin(a.time * 15) * 0.4 * (1 - a.point);
+    arm.rotation.x = mix(arm.rotation.x, -Math.PI / 2 * a.point, a.w);
+    arm.rotation.z = mix(arm.rotation.z, mix(2.6, 0, a.point) + wave, a.w);
+  }
+  if (a.emote === 'dance' && a.w > 0.001) {
+    const beat = Math.sin(a.time * 9);
+    for (const [i, side] of [[2, 1], [3, -1]]) {
+      parts[i].rotation.x *= 1 - a.w;
+      parts[i].rotation.z = a.w * (side * 2.4 + beat * 0.5);
+    }
+  }
+  if (a.bubble) {
+    if (a.bubble.userData.face) { // tumatalbog at umuugoy habang tumatawa
+      const pop = 1.5 * a.w * (1 + Math.sin(a.time * 18) * 0.07);
+      a.bubble.scale.set(pop, pop, 1);
+      a.bubble.material.rotation = Math.sin(a.time * 9) * 0.18;
+    } else a.bubble.scale.set(2 * a.w, 0.5 * a.w, 1);
+    if (!a.emoteT && a.w < 0.02) { body.remove(a.bubble); a.bubble = null; }
+  }
+  const bob = (Math.abs(Math.cos(a.phase)) * 0.08 * a.run + breathe * 0.3) * (1 - a.air);
+  for (const c of body.children) {
+    if (!c.isMesh) continue;
+    c.userData.y ??= c.position.y;
+    c.position.y = c.userData.y + bob;
+  }
+  body.rotation.x = 0.05 * a.run * (1 - a.air);
+  // Yuko: nakayuko ang katawan mula balakang, tuwid at nakatapak pa rin ang mga paa
+  a.duck += ((duck ? 1 : 0) - a.duck) * ease(16, dt);
+  const HIP = 0.72, drop = 0.22 * a.duck, lean = 0.45 * a.duck;
+  const cos = Math.cos(lean), sin = Math.sin(lean);
+  const bend = (o, y, z) => {
+    o.position.y = HIP - drop + (y - HIP) * cos - z * sin;
+    o.position.z = (y - HIP) * sin + z * cos;
+  };
+  parts.forEach((part, i) => {
+    part.userData.y ??= part.position.y;
+    if (i < 2) { // binti: umiikli para bumaba ang balakang, hindi umaangat ang paa
+      part.position.y = HIP - drop;
+      part.scale.y = 1 - drop / HIP;
+    } else { // braso: sumasama sa pagyuko ng katawan
+      bend(part, part.userData.y, 0);
+      part.rotation.x += lean * 0.4;
+    }
+  });
+  for (const c of body.children) {
+    if (!c.isMesh) continue;
+    c.userData.z ??= c.position.z;
+    bend(c, c.position.y, c.userData.z);
+    c.rotation.x = lean;
+  }
+  if (a.emote === 'lol' && a.w > 0.001) { // hawak ang tiyan, nakatingala, umaalog sa tawa
+    const shake = Math.sin(a.time * 18), w = Math.min(1, a.w);
+    poseUpper(body, 0.03 + Math.abs(shake) * 0.05, -0.22 + shake * 0.09, w, [-0.85, -0.85]);
+    parts.slice(2, 4).forEach((arm, i) => arm.rotation.z = THREE.MathUtils.lerp(arm.rotation.z, (i ? 1 : -1) * 0.5, w));
+  }
+}
+// Iginagalaw ang katawan, ulo at braso mula sa balakang, hinahalo ng k (0 hanggang 1)
+function poseUpper(body, drop, lean, k, arms) {
+  const HIP = 0.72, cos = Math.cos(lean), sin = Math.sin(lean), mix = THREE.MathUtils.lerp;
+  const bend = (o, y, z) => {
+    o.position.y = mix(o.position.y, HIP - drop + (y - HIP) * cos - z * sin, k);
+    o.position.z = mix(o.position.z, (y - HIP) * sin + z * cos, k);
+  };
+  body.children.filter(c => c.isGroup).slice(2, 4).forEach((arm, i) => {
+    bend(arm, arm.userData.y, 0);
+    arm.rotation.x = mix(arm.rotation.x, arms[i], k);
+  });
+  for (const c of body.children) {
+    if (!c.isMesh) continue;
+    bend(c, c.userData.y, c.userData.z);
+    c.rotation.x = mix(c.rotation.x, lean, k);
+  }
+}
+// Slide: nakasandal paatras, isang binti unat at isa bahagyang taas, isang braso nakatukod
+function slidePose(body, a, dt, on) {
+  a.slide += ((on ? 1 : 0) - a.slide) * ease(on ? 20 : 10, dt);
+  const k = a.slide, mix = THREE.MathUtils.lerp;
+  body.rotation.z = -0.16 * k;
+  if (k < 0.001) return;
+  body.children.filter(c => c.isGroup).slice(0, 2).forEach((leg, i) => {
+    leg.position.y = mix(leg.position.y, 0.26, k);
+    leg.scale.y = mix(leg.scale.y, 1, k);
+    leg.rotation.x = mix(leg.rotation.x, i ? -1.15 : -1.48, k);
+  });
+  poseUpper(body, 0.46, -0.72, k, [-1.2, 0.95]);
+  body.rotation.x *= 1 - k;
+  if (on && (a.puff -= dt) <= 0) { a.puff = 0.035; dust(body.position); }
+}
+// Yuko sa ere: nakabaluktot paharap, nakataas ang mga binti, nakaunat ang mga braso
+function tuckPose(body, a, dt, on) {
+  a.tuck += ((on ? 1 : 0) - a.tuck) * ease(on ? 20 : 12, dt);
+  const k = a.tuck, mix = THREE.MathUtils.lerp;
+  if (k < 0.001) return;
+  body.children.filter(c => c.isGroup).slice(0, 2).forEach(leg => {
+    leg.position.y = mix(leg.position.y, 0.95, k);
+    leg.scale.y = mix(leg.scale.y, 0.8, k);
+    leg.rotation.x = mix(leg.rotation.x, -1.4, k);
+  });
+  poseUpper(body, -0.23, 1.2, k, [-1.6, -1.6]);
+  body.rotation.x *= 1 - k;
+}
+// Alikabok sa likod habang nag-slide
+const dustGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16), dusts = [];
+let dustNext = 0;
+for (let i = 0; i < 40; i++) {
+  const m = new THREE.Mesh(dustGeo, new THREE.MeshBasicMaterial({ color: '#e8dfc8', transparent: true, depthWrite: false }));
+  m.visible = false; scene.add(m); dusts.push({ m, life: 0 });
+}
+function dust(at) {
+  const d = dusts[dustNext++ % dusts.length];
+  d.life = 0.45;
+  d.m.position.set(at.x + Math.random() * 0.7 - 0.35, at.y + 0.08, at.z + Math.random() * 0.7 - 0.35);
+  d.m.visible = true;
+}
+function updateDust(dt) {
+  for (const d of dusts) {
+    if (!d.m.visible) continue;
+    d.life -= dt;
+    d.m.visible = d.life > 0;
+    d.m.position.y += 0.8 * dt;
+    d.m.scale.setScalar(1 + (0.45 - d.life) * 3);
+    d.m.material.opacity = Math.max(0, d.life * 1.6);
+  }
+}
+// Tunog na "shhh" ng slide
+function whoosh() {
+  try {
+    audioCtx ??= new AudioContext(); audioCtx.resume();
+    const n = audioCtx.sampleRate * 0.5, buf = audioCtx.createBuffer(1, n, audioCtx.sampleRate), data = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    const src = audioCtx.createBufferSource(), filter = audioCtx.createBiquadFilter(), gain = audioCtx.createGain();
+    src.buffer = buf; filter.type = 'lowpass'; filter.frequency.value = 900; gain.gain.value = 0.18;
+    src.connect(filter).connect(gain).connect(audioCtx.destination); src.start();
+  } catch {}
+}
+// Upo sa damo (1) at higa (2). Ang a.rest ay dahan-dahang pumupunta sa goal, kaya dumadaan sa upo ang higa at tayo
+let restGoal = 0, restReleased = false;
+const elbowGeo = new THREE.BoxGeometry(1, 1, 1), Z = new THREE.Vector3(0, 0, 1);
+function makeElbows(body) { // nakabaluktot na braso: kamay sa likod ng ulo. Object3D para hindi maisama sa mga limb
+  const holder = new THREE.Object3D(); holder.name = 'elbows';
+  for (const k of [1, -1]) {
+    const shoulder = new THREE.Vector3(k * 0.62, 0.3, -0.8), elbow = new THREE.Vector3(k * 0.82, 0.16, -1.32), hand = new THREE.Vector3(k * 0.24, 0.14, -1.45);
+    for (const [from, to] of [[shoulder, elbow], [elbow, hand]]) {
+      const m = new THREE.Mesh(elbowGeo), dir = to.clone().sub(from);
+      m.position.copy(from).add(to).multiplyScalar(0.5);
+      m.quaternion.setFromUnitVectors(Z, dir.clone().normalize());
+      m.scale.set(0.28, 0.28, dir.length() + 0.14);
+      holder.add(m);
+    }
+  }
+  body.add(holder);
+  return holder;
+}
+function restPose(body, a, dt, goal) {
+  a.rest += THREE.MathUtils.clamp(goal - a.rest, -dt / 0.3, dt / 0.3);
+  const limbsOf = body.children.filter(c => c.isGroup), arms = limbsOf.slice(2, 4);
+  let elbows = body.getObjectByName('elbows');
+  const behind = a.rest > 1.8;
+  arms.forEach(arm => arm.visible = !behind);
+  if (behind) elbows ??= makeElbows(body);
+  if (elbows) {
+    elbows.visible = behind;
+    // bawat braso: [taas (manggas), bisig (balat)]
+    if (behind) elbows.children.forEach((m, i) => {
+      const [skin, sleeve] = [arms[i >> 1].children[0], arms[i >> 1].children[1]];
+      m.material = i % 2 ? skin.material : sleeve.material;
+    });
+  }
+  if (a.rest < 0.001) return;
+  const S = THREE.MathUtils.smoothstep, mix = THREE.MathUtils.lerp;
+  const u = S(a.rest, 0, 1), v = S(a.rest - 1, 0, 1), bend = Math.sin(Math.PI * Math.min(1, a.rest));
+  limbsOf.slice(0, 2).forEach((leg, i) => {
+    leg.position.y = mix(leg.position.y, mix(0.22, 0.24, v), u);
+    leg.scale.y = mix(leg.scale.y, 1, u);
+    leg.rotation.x = mix(leg.rotation.x, mix(-1.45, i ? -1.66 : -1.57, v), u);
+    leg.rotation.z = mix(leg.rotation.z, (i ? 1 : -1) * 0.04, u);
+  });
+  const breathe = Math.sin(a.time * 1.6) * 0.015 * v;
+  poseUpper(body, mix(0.5, 0.45, v) - breathe, mix(0, -Math.PI / 2, v) + bend * 0.6, u, [mix(-0.52, 1.3, v), mix(-0.52, 1.3, v)]);
+  arms.forEach((arm, i) => arm.rotation.z = mix(arm.rotation.z, (i ? 1 : -1) * mix(-0.06, 0.7, v), u));
+  body.rotation.x *= 1 - u;
+}
+const newAnim = () => ({ rest: 0, tuck: 0, sit: 0, puff: 0, slide: 0, time: 0, phase: 0, run: 0, air: 0, emoteT: 0, lift: 0, w: 0, point: 0, duck: 0, emote: '', bubble: null });
+const myAnim = newAnim();
+const shirt = player.children[0];
+player.rotation.order = 'YXZ';
+
+// ----- Mesa ng UTP cable at ang item na UTP na may RJ45 -----
+let haveCable = false, cableOn = false;
+try { haveCable = localStorage.getItem('utp') === '1'; } catch {}
+solids.push([BENCH.x, BENCH.z, BENCH.halfW, BENCH.halfD]);
+const bench = createBench({
+  scene, camera, beep, sign: nameTag('🔌 CABLE TABLE', '#2563eb'),
+  onOpen() {
+    for (const k in keys) keys[k] = false;
+    endStick(); openPanel(null); setChat(false); touches.clear();
+    plankOn = false; pickPlank(null); vault = null; restGoal = 0; slideT = 0;
+    if (mine() && basket.held) send({ type: 'basket', action: 'hold' });
+    cableOn = false;
+  },
+  onClose() { camera.fov = baseFov; camera.updateProjectionMatrix(); },
+  onDone() {
+    haveCable = cableOn = true;
+    try { localStorage.setItem('utp', '1'); } catch {}
+    toast('Nakuha mo: UTP cable na may RJ45! (6 para itago o ilabas)');
+  }
+});
+const cableSlot = $('cableSlot');
+Object.assign(cableSlot.querySelector('span'), { textContent: '' }).style.cssText =
+  `display:inline-block;width:46px;height:46px;vertical-align:middle;background:url(${makeCableIcon()}) 0 0/100% 100%`;
+function toggleCable() {
+  if (!joined) return;
+  if (!haveCable) return toast('Wala ka pang UTP cable. Gumawa muna sa Cable Table.');
+  cableOn = !cableOn;
+  if (cableOn) { plankOn = false; if (mine() && basket.held) send({ type: 'basket', action: 'hold' }); }
+}
+tap(cableSlot, toggleCable);
+addEventListener('keydown', e => { if (e.code === 'Digit6' && !e.repeat && e.target.tagName !== 'INPUT') toggleCable(); });
+const cableItems = new Map(); // player id -> hawak na cable
+function placeCable(id, body, has) {
+  let item = cableItems.get(id);
+  if (!has) { if (item) { scene.remove(item); cableItems.delete(id); } return; }
+  if (!item) { cableItems.set(id, item = makeCableItem()); scene.add(item); }
+  const arm = body.children.filter(c => c.isGroup)[2];
+  arm.rotation.x = -0.55;
+  arm.updateWorldMatrix(true, false);
+  item.position.set(0, -0.72, 0.02).applyMatrix4(arm.matrixWorld);
+  item.rotation.y = body.rotation.y;
+  item.visible = body.visible;
+}
+function updateCable() {
+  if (plankOn || (mine() && basket.held)) cableOn = false; // isa lang ang hawak
+  cableSlot.classList.toggle('full', haveCable);
+  cableSlot.classList.toggle('on', cableOn);
+  cableSlot.setAttribute('aria-pressed', cableOn);
+  placeCable('me', player, joined && cableOn);
+  for (const [id, o] of others) placeCable(id, o.body, o.t.ut);
+  for (const id of cableItems.keys()) if (id !== 'me' && !others.has(id)) placeCable(id, null, false);
+}
+
+// ----- Sit and door (button or F) -----
+const SEATS = [[15, -9.6, 0], [19, -9.6, 0]];
+for (const x of [-4, 4]) for (const z of [-2.6, -1.4]) SEATS.push([x, z, -Math.sign(x) * Math.PI / 2]);
+let seat = null;
+const act = document.createElement('button');
+act.id = 'act'; act.type = 'button'; act.hidden = true;
+document.body.appendChild(act);
+function promptText(button, label) {
+  if (button.dataset.label === label) return;
+  button.dataset.label = label;
+  button.innerHTML = `<b>E</b><span>${label}</span>`;
+}
+// Keep a prompt on top of its object, but never outside the screen
+function screenSpot(x, y, z) {
+  const p = toScreen(x, y, z) || [innerWidth / 2, innerHeight * 0.6];
+  return [THREE.MathUtils.clamp(p[0], 70, innerWidth - 70), THREE.MathUtils.clamp(p[1], 90, innerHeight - 230)];
+}
+function placePrompt(button, x, y, z) {
+  const [px, py] = screenSpot(x, y, z);
+  button.style.left = `${px}px`;
+  button.style.top = `${py}px`;
+}
+
+// ----- Ang itsura ng E ay nasa 3D: ibabaw ng mundo pero LIKOD ng character -----
+// (ang HTML button ay invisible na lang, pang-pindot)
+const FADE_FAR = 3.5; // gaano kalayo pa bago tuluyang mawala
+function makePrompt() {
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false, fog: false, toneMapped: false }));
+  sprite.renderOrder = 20; sprite.visible = false; scene.add(sprite);
+  return { sprite, k: 0, label: '', w: 0, at: null };
+}
+const actHint = makePrompt(), tvHint = makePrompt();
+function paintPrompt(h, label) {
+  if (h.label === label) return;
+  h.label = label;
+  const c = document.createElement('canvas'), g = c.getContext('2d'), font = px => `700 ${px}px Fredoka,"Trebuchet MS",sans-serif`;
+  g.font = font(18);
+  h.w = Math.ceil(g.measureText(label).width) + 72;
+  c.width = h.w * 3; c.height = 56 * 3; g.scale(3, 3);
+  g.fillStyle = 'rgba(27,36,66,.93)'; g.beginPath(); g.roundRect(0, 0, h.w, 56, 14); g.fill();
+  g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.roundRect(8, 10, 36, 36, 8); g.stroke();
+  g.fillStyle = '#fff'; g.textBaseline = 'middle';
+  g.textAlign = 'center'; g.font = font(20); g.fillText('E', 26, 29);
+  g.textAlign = 'left'; g.font = font(18); g.fillText(label, 54, 29);
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.minFilter = THREE.LinearFilter; map.generateMipmaps = false;
+  h.sprite.material.map?.dispose(); h.sprite.material.map = map; h.sprite.material.needsUpdate = true;
+}
+const closeness = (d, range) => THREE.MathUtils.clamp(1 - (d - range) / FADE_FAR, 0, 1);
+// Pinakamalapit na bagay kahit wala pa sa abot, para unti-unting lumitaw ang E
+function actNear() {
+  if (!act.hidden) return { goal: 1, label: act.dataset.label, at: null };
+  const list = [[17, 1.6, -5, 2.4, doorOpen ? 'Isara ang pinto' : 'Buksan ang pinto']];
+  list.push([SHOP.x, 1.6, SHOP.z + 1.1, 1.8, shopLabel()]);
+  list.push([BENCH.x, 1.7, BENCH.z + 0.6, 2.7, 'Gumawa ng UTP cable']);
+  if (basket.holder === null) list.push([basket.x, basket.y + 1.5, basket.z, 1.8, 'Kunin ang basket']);
+  let best = { goal: 0 };
+  for (const [x, y, z, range, label] of list) {
+    const goal = joined && toScreen(x, y, z) ? closeness(Math.hypot(pos.x - x, pos.z - z), range) : 0;
+    if (goal > best.goal) best = { goal, label, at: [x, y, z] };
+  }
+  return best;
+}
+function tvNear() {
+  if (!use.hidden) return { goal: 1, label: use.dataset.label, at: null };
+  const dx = Math.max(0, Math.abs(pos.x) - 7), dz = Math.max(0, SCREEN.z - pos.z, pos.z - SCREEN.z - 8);
+  const at = [0, SCREEN.y + 0.3, SCREEN.z];
+  return { goal: joined && toScreen(...at) ? closeness(Math.hypot(dx, dz), 0) : 0, label: 'TV', at };
+}
+function drawPrompt(h, button, { goal, label, at }, dt) {
+  h.k += (goal - h.k) * ease(9, dt); // fade na animation
+  h.sprite.visible = h.k > 0.02;
+  if (goal > 0) {
+    paintPrompt(h, label);
+    // habang pwedeng pindutin, sundan ang button; kung hindi, sa mismong bagay
+    h.at = at ? screenSpot(...at) : [parseFloat(button.style.left), parseFloat(button.style.top)];
+  }
+  if (!h.sprite.visible || !h.at) return;
+  const size = 0.7 * (0.45 + 0.55 * h.k) * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / innerHeight;
+  h.sprite.scale.set(h.w * size, 56 * size, 1);
+  h.sprite.position.set(h.at[0] / innerWidth * 2 - 1, 1 - h.at[1] / innerHeight * 2, 0.5).unproject(camera);
+  h.sprite.material.opacity = h.k;
+}
+// Upuang nadidikitan ng player (mga bangko sa x = ±4 ay mas makitid ang puwesto)
+const touchSeat = () => SEATS.find(([x, z]) => Math.abs(pos.x - x) < 0.95 && Math.abs(pos.z - z) < (Math.abs(x) === 4 ? 0.6 : 0.95) &&
+  ![...others.values()].some(o => o.t.s && Math.hypot(o.t.x - x, o.t.z - z) < 0.3));
+function stand() {
+  const [x, z, r] = seat; seat = null; sitT = 0; sitArmed = false;
+  standFrom = { x, z, tx: x + Math.sin(r) * 1.1, tz: z + Math.cos(r) * 1.1 }; standT = STAND; vy = 0;
+}
+// Ano ang pinakamalapit na magagawa: kunin ang basket, pinto, o umupo
+function target() {
+  if (basket.holder === null && Math.hypot(pos.x - basket.x, pos.z - basket.z) < 1.8 && Math.abs(pos.y - basket.y) < 1.5)
+    return { kind: 'basket', label: 'Kunin ang basket', at: [basket.x, basket.y + 1.5, basket.z] };
+  if (Math.hypot(pos.x - 17, pos.z + 5) < 2.4)
+    return { kind: 'door', label: doorOpen ? 'Isara ang pinto' : 'Buksan ang pinto', at: [17, 1.6, -5] };
+  if (Math.hypot(pos.x - BENCH.x, pos.z - BENCH.z) < 2.7)
+    return { kind: 'bench', label: 'Gumawa ng UTP cable', at: [BENCH.x, 1.7, BENCH.z + 0.6] };
+  if (nearShop()) return { kind: 'shop', label: shopLabel(), at: [SHOP.x, 1.6, SHOP.z + 1.1] };
+  return null;
+}
+function doAct() {
+  if (!joined) return;
+  if (seat) return stand();
+  const t = target();
+  if (t?.kind === 'bench') bench.open();
+  else if (t?.kind === 'shop') buyParrot();
+  else if (t?.kind === 'door') send({ type: 'door', open: !doorOpen });
+  else if (t?.kind === 'basket') plankOn = false, send({ type: 'basket', action: 'take' });
+}
+tap(act, doAct);
+addEventListener('keydown', e => { if (e.code === 'KeyF' && !e.repeat && e.target.tagName !== 'INPUT') doAct(); });
+
+// ----- Hotbar at pagbuhat ng basket -----
+const hotbar = $('hotbar'), slot = $('slot'), dropBtn = $('dropBtn');
+const mine = () => joined && basket.holder === myId;
+function toggleHold() {
+  if (!joined) return;
+  if (mine()) { if (!basket.held) plankOn = false; send({ type: 'basket', action: 'hold' }); }
+  else toast('Wala ka pang dala. Lapitan ang basket at pindutin ang E.');
+}
+function dropBasket() {
+  if (!mine() || !basket.held) return;
+  if (!ground && !seat) return toast('Tumapak muna sa lupa bago ibaba');
+  let x = pos.x + Math.sin(player.rotation.y) * 1.1, z = pos.z + Math.cos(player.rotation.y) * 1.1;
+  const floor = () => Math.max(-Infinity, ...blocks
+    .filter(b => Math.abs(x - b.mesh.position.x) < b.w / 2 && Math.abs(z - b.mesh.position.z) < b.d / 2)
+    .map(b => b.mesh.position.y + (b.h ?? 1) / 2).filter(top => top <= pos.y + 0.6));
+  let y = floor();
+  if (y === -Infinity || solids.some(([sx, sz, hw, hd]) => Math.abs(x - sx) < hw + 0.3 && Math.abs(z - sz) < hd + 0.3)) {
+    x = pos.x; z = pos.z; y = floor();
+  }
+  if (y === -Infinity) y = 0;
+  if (y === 0 && Math.abs(x + 7.3) < 1.3 && Math.abs(z - 9.8) < 0.75) y = 0.56; // sa ibabaw ng mesa
+  else if (y === 0 && Math.abs(x + 7.3) < 3.3 && Math.abs(z - 9.8) < 2.55) y = 0.06; // sa picnic blanket
+  send({ type: 'basket', action: 'drop', x, y, z });
+}
+tap(slot, toggleHold);
+tap(dropBtn, dropBasket);
+addEventListener('keydown', e => {
+  if (e.repeat || e.target.tagName === 'INPUT') return;
+  if (e.code === 'Digit4') toggleHold();
+  if (e.code === 'KeyG') dropBasket();
+});
+// ----- Plank block na parang Minecraft: 1x1x1 na cube, naka-grid -----
+const wood = canvasTexture(16, 16, g => {
+  for (let row = 0; row < 4; row++) {
+    const y = row * 4;
+    g.fillStyle = ['#b8945f', '#af8a55', '#bc9862', '#a9854f'][row]; g.fillRect(0, y, 16, 4);
+    g.fillStyle = '#c9a971'; g.fillRect((row * 5 + 1) % 10, y, 5, 1); g.fillRect((row * 7 + 8) % 13, y + 1, 3, 1);
+    g.fillStyle = '#967443'; g.fillRect((row * 9 + 4) % 12, y + 2, 4, 1);
+    g.fillStyle = '#6b5030'; g.fillRect(0, y + 3, 16, 1); g.fillRect([11, 3, 13, 6][row], y, 1, 3);
+  }
+});
+wood.magFilter = THREE.NearestFilter;
+const woodPaint = new THREE.MeshLambertMaterial({ map: wood });
+const planks = new Map(), plankGeo = new THREE.BoxGeometry(1, 1, 1);
+let plankOn = false;
+function addPlank({ id, x, y, z }) {
+  if (planks.has(id)) return;
+  const mesh = new THREE.Mesh(plankGeo, woodPaint);
+  mesh.position.set(x, y, z); mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh);
+  const block = { mesh, w: 1, d: 1, h: 1, id };
+  blocks.push(block); planks.set(id, block);
+}
+function removePlank(id) {
+  const block = planks.get(id);
+  if (!block) return;
+  scene.remove(block.mesh);
+  blocks.splice(blocks.indexOf(block), 1); planks.delete(id);
+}
+function setPlanks(list) { for (const id of [...planks.keys()]) removePlank(id); list.forEach(addPlank); }
+
+const ray = new THREE.Raycaster(), tapAt = new THREE.Vector2();
+function aim(px, py) {
+  tapAt.set(px / innerWidth * 2 - 1, 1 - py / innerHeight * 2);
+  ray.setFromCamera(tapAt, camera);
+  scene.updateMatrixWorld();
+  const hit = ray.intersectObjects(blocks.map(b => b.mesh), false)[0];
+  return hit && { ...hit, block: blocks.find(b => b.mesh === hit.object) };
+}
+// Ghost plank: preview muna bago ilagay
+const ghostPaint = new THREE.MeshBasicMaterial({ map: wood, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false });
+const ghost = new THREE.Mesh(plankGeo, ghostPaint);
+ghost.add(new THREE.LineSegments(new THREE.EdgesGeometry(ghost.geometry), new THREE.LineBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true })));
+ghost.renderOrder = ghost.children[0].renderOrder = 22; // kita kahit nasa likod ng katawan mo
+ghost.visible = false; scene.add(ghost);
+const pickedPaint = new THREE.MeshLambertMaterial({ map: wood, color: '#ff9d8a', emissive: '#5a1200' });
+const buildBar = $('buildBar'), placeBtn = $('placeBtn'), removeBtn = $('removeBtn');
+let pin = null, picked = null, plan = null;
+const cell = v => Math.floor(v) + 0.5; // gitna ng 1x1 na kahon sa grid
+const overPool = (x, z) => x > -22 && x < -12 && z > 7 && z < 15;
+const onMe = (x, z) => Math.abs(pos.x - x) < 0.5 + R && Math.abs(pos.z - z) < 0.5 + R;
+const sameSpot = (b, x, z) => Math.abs(x - b.mesh.position.x) < (1 + b.w) / 2 - 0.01 && Math.abs(z - b.mesh.position.z) < (1 + b.d) / 2 - 0.01;
+// Kung saan ilalagay kapag tinap: katabi ng mukha ng block na tinamaan
+function pinAt(px, py) {
+  const hit = aim(px, py);
+  const { origin, direction } = ray.ray;
+  const t = -origin.y / direction.y, wx = origin.x + direction.x * t, wz = origin.z + direction.z * t;
+  let x, y, z;
+  if (t > 0 && overPool(wx, wz) && (!hit || t < hit.distance)) { x = cell(wx); y = -0.5; z = cell(wz); }
+  else {
+    if (!hit) return;
+    const n = hit.face.normal, p = hit.point, c = hit.block.mesh.position, h = hit.block.h ?? 1;
+    x = cell(p.x + n.x * 0.01); z = cell(p.z + n.z * 0.01);
+    y = n.y > 0.5 ? c.y + h / 2 + 0.5 : cell(p.y + n.y * 0.01);
+  }
+  pin = { x, y, z, from: pos.clone() };
+}
+// Kung walang tinap: sa harap mo, at pumapatong sa nandoon
+function inFront() {
+  const sin = Math.sin(player.rotation.y), cos = Math.cos(player.rotation.y);
+  let x, z, away = 1.2;
+  do { x = cell(pos.x + sin * away); z = cell(pos.z + cos * away); away += 0.25; } while (onMe(x, z) && away < 3);
+  const tops = blocks.filter(b => sameSpot(b, x, z)).map(b => ({ top: b.mesh.position.y + (b.h ?? 1) / 2, max: pos.y + (b.id === undefined ? 1.3 : 3.5) })).filter(o => o.top <= o.max).map(o => o.top);
+  let top = Math.max(-Infinity, ...tops);
+  if (overPool(x, z) && top < 0) top = -1; // pantay sa tubig
+  return { x, z, y: (top === -Infinity ? 0 : top) + 0.5 };
+}
+function blocked({ x, y, z }) {
+  if (Math.hypot(x - pos.x, z - pos.z) > 10) return 'Masyadong malayo, lumapit ka pa';
+  if (onMe(x, z) && y + 0.5 > pos.y + 0.3 && y - 0.5 < pos.y + H) return 'Nakaharang ka, umatras ng konti';
+  if ([...planks.values()].some(b => sameSpot(b, x, z) && Math.abs(y - b.mesh.position.y) < 0.99)) return 'May plank na diyan';
+  return '';
+}
+function confirmPlank() {
+  if (!joined || !plankOn || !plan) return;
+  const why = blocked(plan);
+  if (why) return toast(why);
+  send({ type: 'place', x: plan.x, y: plan.y, z: plan.z });
+  pin = null;
+}
+function pickPlank(id) {
+  if (planks.has(picked)) planks.get(picked).mesh.material = woodPaint;
+  picked = id;
+  if (planks.has(id)) planks.get(id).mesh.material = pickedPaint;
+}
+function removePicked() {
+  if (picked !== null) send({ type: 'remove', id: picked });
+  pickPlank(null);
+}
+const emptyHanded = () => !plankOn && !(mine() && basket.held);
+function updatePlanks() {
+  const building = joined && plankOn;
+  buildBar.hidden = !building;
+  ghost.visible = building;
+  if (building) {
+    if (pin && Math.hypot(pos.x - pin.from.x, pos.z - pin.from.z) > 0.8) pin = null;
+    plan = pin || inFront();
+    ghost.position.set(plan.x, plan.y, plan.z);
+    ghostPaint.color.set(blocked(plan) ? '#ff5a5a' : '#9dff9d');
+  } else plan = pin = null;
+  const block = planks.get(picked);
+  if (!joined || !emptyHanded() || !block || Math.hypot(pos.x - block.mesh.position.x, pos.z - block.mesh.position.z) > 14) pickPlank(null);
+  removeBtn.hidden = picked === null;
+  if (!removeBtn.hidden) placePrompt(removeBtn, block.mesh.position.x, block.mesh.position.y + 0.8, block.mesh.position.z);
+}
+// Tap: sa plank = lalabas ang ✖, sa lupa = ililipat ang ghost
+let tapStart = null;
+view.addEventListener('pointerdown', e => tapStart = touches.size > 1 ? null : { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp });
+view.addEventListener('pointerup', e => {
+  const start = tapStart; tapStart = null;
+  if (!joined || !start || start.id !== e.pointerId || e.timeStamp - start.t > 500 || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 12) return;
+  if (near && onTv(e.clientX, e.clientY)) return;
+  const id = aim(e.clientX, e.clientY)?.block.id ?? null;
+  if (emptyHanded()) return pickPlank(id); // ✖ lang pag walang hawak
+  if (plankOn) pinAt(e.clientX, e.clientY);
+});
+tap(placeBtn, confirmPlank);
+tap(removeBtn, removePicked);
+addEventListener('keydown', e => {
+  if (e.repeat || e.target.tagName === 'INPUT') return;
+  if (e.code === 'KeyV') confirmPlank();
+  if (e.code === 'KeyX') removePicked();
+});
+const plankSlot = $('plankSlot');
+// Icon sa hotbar: 3D (isometric) na block gaya sa Minecraft, gamit ang texture ng block
+const cubeIcon = document.createElement('canvas'); cubeIcon.width = cubeIcon.height = 128;
+const ink = cubeIcon.getContext('2d'); ink.imageSmoothingEnabled = false;
+// Bawat mukha: [transform ng 16x16 texture, dilim ng anino]
+for (const [matrix, shade] of [
+  [[56, -28, 56, 28, 8, 32], 0],    // ibabaw
+  [[56, 28, 0, 64, 8, 32], 0.22],   // kaliwa
+  [[56, -28, 0, 64, 64, 60], 0.42], // kanan
+]) {
+  ink.setTransform(...matrix.map((n, i) => i < 4 ? n / 16 : n));
+  ink.drawImage(wood.image, 0, 0);
+  ink.fillStyle = `rgba(0,0,0,${shade})`; ink.fillRect(0, 0, 16, 16);
+}
+Object.assign(plankSlot.querySelector('span'), { textContent: '' }).style.cssText =
+  `display:inline-block;width:42px;height:42px;vertical-align:middle;background:url(${cubeIcon.toDataURL()}) 0 0/100% 100%`;
+function togglePlank() {
+  if (!joined) return;
+  plankOn = !plankOn;
+  pin = null;
+  if (!plankOn) return;
+  if (mine() && basket.held) send({ type: 'basket', action: 'hold' }); // isa lang ang hawak
+  toast('✔ para ilagay. Ibaba ang plank (5) para makapagbura.');
+}
+tap(plankSlot, togglePlank);
+// Sprint: naka-on = takbo pag sagad ang joystick, naka-off = lakad lang
+const sprintBtn = $('sprint');
+function showSprint() { sprintBtn.classList.toggle('on', sprintOn); sprintBtn.setAttribute('aria-pressed', sprintOn); }
+showSprint();
+tap(sprintBtn, () => { sprintOn = !sprintOn; showSprint(); try { localStorage.setItem('sprint', sprintOn ? '1' : '0'); } catch {} });
+addEventListener('keydown', e => { if (e.code === 'Digit5' && !e.repeat && e.target.tagName !== 'INPUT') togglePlank(); });
+
+const hand = new THREE.Vector3();
+function updateBasket() {
+  hotbar.hidden = !joined;
+  const have = mine();
+  slot.classList.toggle('full', have);
+  slot.classList.toggle('on', have && basket.held);
+  slot.setAttribute('aria-pressed', have && basket.held);
+  dropBtn.hidden = !(have && basket.held);
+  plankSlot.classList.toggle('on', plankOn);
+  plankSlot.setAttribute('aria-pressed', plankOn);
+  if (basket.holder === null) {
+    basketModel.visible = true;
+    basketModel.scale.setScalar(1);
+    basketModel.position.set(basket.x, basket.y, basket.z);
+    basketModel.rotation.y = 0;
+    return;
+  }
+  const body = have ? player : others.get(basket.holder)?.body;
+  basketModel.visible = !!body && basket.held && body.visible;
+  if (!basketModel.visible) return;
+  const arm = body.children.filter(c => c.isGroup)[3]; // kaliwang kamay, para libre ang kanan sa Hi at Turo
+  arm.rotation.x = -0.25; arm.rotation.z = -0.32;
+  arm.updateWorldMatrix(true, false);
+  hand.set(0, -0.72, 0).applyMatrix4(arm.matrixWorld);
+  const size = 0.55;
+  basketModel.scale.setScalar(size);
+  basketModel.position.set(hand.x, Math.max(body.position.y + 0.02, hand.y - 1.25 * size), hand.z);
+  basketModel.rotation.y = body.rotation.y;
+}
+function sitPose(body, a, dt, sitting) {
+  a.sit = THREE.MathUtils.clamp(a.sit + (sitting ? dt : -dt) / STAND, 0, 1);
+  if (!a.sit) return;
+  const t = 1 - a.sit, open = 1 - THREE.MathUtils.smoothstep(t, 0.25, 1), bump = Math.sin(Math.PI * t);
+  body.children.filter(c => c.isGroup).slice(0, 2).forEach(leg => {
+    leg.rotation.x = THREE.MathUtils.lerp(leg.rotation.x, -Math.PI / 2, open);
+  });
+  if (bump > 0.001) poseUpper(body, 0.08 * bump, 0.6 * bump, Math.min(1, bump * 2), [-0.9, -0.9]);
+}
+
+// ----- Night mode and Marvin's mod menu -----
+const starAt = [];
+for (let i = 0; i < 350; i++) {
+  const a = Math.random() * Math.PI * 2, u = 0.1 + Math.random() * 0.9, r = Math.sqrt(1 - u * u);
+  starAt.push(Math.cos(a) * r * 170, u * 170, Math.sin(a) * r * 170);
+}
+const starGeo = new THREE.BufferGeometry();
+starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starAt, 3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 2, sizeAttenuation: false, fog: false }));
+stars.visible = false;
+sky.add(stars);
+const lamps = [[-3, -10], [3, -10], [-3, 5], [3, 5], [17, -8]].map(([x, z]) => {
+  const l = new THREE.PointLight('#ffd27a', 0, 14);
+  l.position.set(x, 3, z); scene.add(l);
+  return l;
+});
+let night = false;
+// Soft glow around each lamp post, and fireflies that slowly gather there
+const glowMap = canvasTexture(64, 64, c => {
+  const f = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+  f.addColorStop(0, 'rgba(255,255,255,1)'); f.addColorStop(0.3, 'rgba(255,255,255,0.45)'); f.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = f; c.fillRect(0, 0, 64, 64);
+});
+const glowPaint = color => ({ map: glowMap, color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+const posts = [[-3, -10], [3, -10], [-3, 5], [3, 5]];
+const halos = posts.map(([x, z]) => {
+  const h = new THREE.Sprite(new THREE.SpriteMaterial(glowPaint('#ffd27a')));
+  h.position.set(x, 3.32, z); h.scale.set(3.4, 3.4, 1); h.visible = false; scene.add(h);
+  return h;
+});
+const FLIES = 120;
+const flies = Array.from({ length: FLIES }, (_, i) => ({ post: posts[i % 4], r: 0.5 + Math.random() * 2.2, y: 0.8 + Math.random() * 2.8, a: Math.random() * 6.3, v: (Math.random() - 0.5) * 1.6 }));
+const flyGeo = new THREE.BufferGeometry();
+flyGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FLIES * 3), 3));
+const swarm = new THREE.Points(flyGeo, new THREE.PointsMaterial({ ...glowPaint('#d9ff5a'), size: 0.3 }));
+swarm.frustumCulled = false; swarm.visible = false; scene.add(swarm);
+let nightTime = 0;
+function stepNight(dt) {
+  if (!night) return;
+  nightTime += dt;
+  const count = Math.min(FLIES, 4 + Math.floor(nightTime * 3)), at = flyGeo.attributes.position;
+  flies.forEach((f, i) => {
+    const a = f.a + nightTime * f.v;
+    at.setXYZ(i, f.post[0] + Math.cos(a) * f.r, f.y + Math.sin(nightTime * 2 + f.a) * 0.3, f.post[1] + Math.sin(a * 1.3) * f.r);
+  });
+  at.needsUpdate = true;
+  flyGeo.setDrawRange(0, count);
+}
+// Blocky sun and moon; they ride with the sky so they always stay far away
+function skyBody(color, glow, craters = []) {
+  const g = new THREE.Group(), parts = [];
+  const add = (obj, opacity) => { obj.userData.opacity = opacity; parts.push(obj); g.add(obj); };
+  const paint = c => new THREE.MeshBasicMaterial({ color: c, transparent: true, fog: false });
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial(glowPaint(glow)));
+  halo.scale.set(48, 48, 1); add(halo, 0.8);
+  add(new THREE.Mesh(new THREE.BoxGeometry(13, 13, 1), paint(color)), 1);
+  for (const [x, y, s] of craters) {
+    const c = new THREE.Mesh(new THREE.BoxGeometry(s, s, 0.4), paint('#b9c3dc'));
+    c.position.set(x, y, 0.8); add(c, 1);
+  }
+  sky.add(g);
+  return { g, parts };
+}
+const sunBody = skyBody('#ffe45c', '#ffb43c');
+const moonBody = skyBody('#eef2ff', '#8fa8ff', [[-3, 2, 3], [2.5, -2.5, 2.5], [3, 3, 1.6]]);
+function placeBody(body, angle, shown) {
+  // angle 0 = high in the sky; it travels left to right in front of the starting view
+  body.g.position.set(Math.sin(angle) * 110 - 25, Math.cos(angle) * 55 - 33, -130);
+  body.g.lookAt(sky.position);
+  body.g.visible = shown > 0.01;
+  for (const p of body.parts) p.material.opacity = shown * p.userData.opacity;
+}
+const tint = (day, dark) => ({ day: new THREE.Color(day), dark: new THREE.Color(dark) });
+const hemiTint = tint('#d6efff', '#7088c8'), sunTint = tint('#fff0d0', '#9fb4ff');
+const fogTint = tint('#cdeeff', '#141d42'), cloudTint = tint('#ffffff', '#4a5580');
+const duskColor = new THREE.Color('#ff9a62');
+const goldSun = new THREE.Color('#ffb357'), goldAir = new THREE.Color('#ffd3a0');
+const mix = THREE.MathUtils.lerp;
+// Dapat tugma sa server.js
+const CYCLE = 360, DUSK = 150, NIGHT = 210, DAWN = 300;
+let skyStart = performance.now(), dayMix = 0; // 0 = umaga, 1 = gabi
+const skyTime = () => ((performance.now() - skyStart) / 1000) % CYCLE;
+function paintSky() {
+  const k = THREE.MathUtils.smoothstep(dayMix, 0, 1);
+  const dusk = Math.sin(k * Math.PI) * 0.6; // warm glow halfway through
+  const blend = (target, t) => target.copy(t.day).lerp(t.dark, k);
+  blend(hemi.color, hemiTint); hemi.intensity = mix(1.7, 0.55, k);
+  blend(sun.color, sunTint).lerp(duskColor, dusk); sun.intensity = mix(2.1, 0.5, k);
+  blend(scene.fog.color, fogTint).lerp(duskColor, dusk);
+  blend(cloudPaint.color, cloudTint).lerp(duskColor, dusk * 0.7);
+  sky.material.uniforms.low.value.set(mix(0.804, 0.08, k), mix(0.933, 0.11, k), mix(1, 0.26, k))
+    .lerp(new THREE.Vector3(1, 0.55, 0.32), dusk);
+  sky.material.uniforms.high.value.set(mix(0.22, 0.01, k), mix(0.56, 0.02, k), mix(0.93, 0.08, k));
+  // Mainit na kulay sa umaga at hapon
+  const now = skyTime(), ramp = (a, b) => THREE.MathUtils.clamp((now - a) / (b - a), 0, 1);
+  const gold = Math.max(ramp(100, 130) * (1 - ramp(150, 180)), 0.5 * (now > 180 ? ramp(340, 360) : 1 - ramp(20, 50)));
+  sun.color.lerp(goldSun, gold * 0.8);
+  scene.fog.color.lerp(goldAir, gold * 0.5);
+  sky.material.uniforms.low.value.lerp(new THREE.Vector3(1, 0.74, 0.45), gold * 0.65);
+  stars.material.transparent = true; stars.material.opacity = k; stars.visible = k > 0.01;
+  for (const l of lamps) l.intensity = 25 * k;
+  for (const h of halos) { h.material.opacity = k; h.visible = k > 0.01; }
+  swarm.material.opacity = k; swarm.visible = k > 0.01;
+  // Dahan-dahang tumatawid ang araw at buwan sa langit
+  const t = skyTime();
+  const sunPath = ((t - DAWN + CYCLE) % CYCLE) / (NIGHT - DAWN + CYCLE);
+  const moonPath = ((t - DUSK + CYCLE) % CYCLE) / (CYCLE - DUSK + 60);
+  placeBody(sunBody, mix(-1.3, 1.6, sunPath), 1 - THREE.MathUtils.smoothstep(k, 0.4, 0.75));
+  placeBody(moonBody, mix(-1.3, 1.6, moonPath), THREE.MathUtils.smoothstep(k, 0.25, 0.6));
+}
+function stepSky() {
+  const t = skyTime();
+  dayMix = t < DUSK ? 0 : t < NIGHT ? (t - DUSK) / (NIGHT - DUSK) : t < DAWN ? 1 : 1 - (t - DAWN) / (CYCLE - DAWN);
+  const dark = dayMix > 0.5;
+  if (dark !== night) {
+    night = dark; nightTime = 0;
+    nightBtn.textContent = dark ? '☀️ Pag-umagahin na' : '🌙 Pagabihin na';
+  }
+  paintSky();
+}
+function setSky(at) { skyStart = performance.now() - at * 1000; stepSky(); }
+paintSky();
+const modBtn = document.createElement('button'), modMenu = document.createElement('div'), nightBtn = document.createElement('button');
+modBtn.id = 'modBtn'; modBtn.type = nightBtn.type = 'button'; modBtn.textContent = '🛠️';
+modBtn.setAttribute('aria-label', 'Mod menu');
+modMenu.id = 'modMenu'; modMenu.hidden = modBtn.hidden = true;
+nightBtn.textContent = '🌙 Pagabihin na';
+modMenu.append('Mod Menu', nightBtn);
+document.body.append(modBtn, modMenu);
+const bounce = (el, turn) => el.animate([{ scale: 1 }, { scale: 0.8, rotate: `${turn / 2}deg` }, { scale: 1.12 }, { scale: 1, rotate: `${turn}deg` }], { duration: 400, easing: 'ease-out' });
+tap(modBtn, () => { bounce(modBtn, 360); modMenu.hidden = !modMenu.hidden; });
+tap(nightBtn, () => { bounce(nightBtn, 0); send({ type: 'night' }); });
+
+// ----- Multiplayer -----
+const others = new Map();
+shopSign();
+// Friends button: list the other players and watch one of them
+const friendsBtn = document.createElement('button'), friendsList = document.createElement('div');
+friendsBtn.id = 'friendsBtn'; friendsBtn.type = 'button'; friendsBtn.textContent = '👥';
+friendsBtn.setAttribute('aria-label', 'Friends');
+friendsList.id = 'friendsList'; friendsList.hidden = true;
+$('corner').prepend(friendsBtn);
+document.body.append(friendsList);
+let watching = null, friendsKey = '';
+function refreshFriends() {
+  if (!joined) { friendsList.hidden = true; watching = null; }
+  if (watching !== null && !others.has(watching)) watching = null;
+  if (friendsList.hidden) { friendsKey = ''; return; }
+  const key = JSON.stringify([watching, [...others].map(([id, o]) => [id, o.t.name])]);
+  if (key === friendsKey) return; // rebuild only when something changed
+  friendsKey = key;
+  friendsList.textContent = others.size ? 'Mga kasama mo' : 'Wala pang ibang player';
+  const row = (text, id) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = text;
+    b.addEventListener('click', () => { watching = id; friendsList.hidden = true; });
+    friendsList.append(b);
+  };
+  for (const [id, o] of others) row(`${id === watching ? '✅' : '👁'} ${o.t.name}`, id);
+  if (watching !== null) row('↩ Balik sa akin', null);
+}
+tap(friendsBtn, () => { friendsList.hidden = !friendsList.hidden; });
+function shopSign() {
+  const tag = nameTag('🦜 PARROT ₱0', '#c0453b');
+  tag.position.set(SHOP.x, 3.6, SHOP.z);
+  scene.add(tag);
+}
+function nameTag(text, color = '#14213d') {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = color; g.beginPath(); g.roundRect?.(3, 3, 250, 58, 29); g.roundRect || g.rect(3, 3, 250, 58); g.fill();
+  g.strokeStyle = '#ffffff'; g.lineWidth = 5; g.stroke();
+  g.fillStyle = color === '#fdd835' ? '#14213d' : '#fff'; g.font = 'bold 30px sans-serif'; g.textAlign = 'center';
+  g.fillText(text, 128, 43, 220);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, fog: false }));
+  s.scale.set(2, 0.5, 1); s.position.y = 2.7;
+  return s;
+}
+// Sariling blocky na mukhang tumatawa, may "HAHA"
+function laughFace() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'), fill = (color, x, y, w, h) => { g.fillStyle = color; g.fillRect(x, y, w, h); };
+  fill('#4a2f22', 48, 48, 160, 176); fill('#ffcc80', 60, 92, 136, 120);
+  g.strokeStyle = '#14213d'; g.lineWidth = 11; g.lineCap = 'square';
+  for (const [x, k] of [[92, 1], [164, -1]]) { g.beginPath(); g.moveTo(x - 14 * k, 112); g.lineTo(x + 12 * k, 126); g.lineTo(x - 14 * k, 140); g.stroke(); }
+  fill('#14213d', 90, 154, 76, 48); fill('#ffffff', 98, 154, 60, 11); fill('#e5484d', 106, 184, 44, 18);
+  g.font = 'bold 46px sans-serif'; g.textAlign = 'center'; g.lineWidth = 9; g.strokeStyle = '#14213d'; g.fillStyle = '#ffd23f';
+  g.strokeText('HAHA!', 128, 44); g.fillText('HAHA!', 128, 44);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, fog: false }));
+  s.userData.face = true;
+  return s;
+}
+function addOther(p) {
+  const body = player.clone();
+  body.children = body.children.filter(c => !c.isSprite);
+  body.children[0].material = shirt.material.clone();
+  body.children[0].material.color.set(p.color);
+  body.traverse(o => { if (o.userData.shirt) o.material = body.children[0].material; });
+  body.add(nameTag(p.name, p.color));
+  body.visible = true;
+  body.position.set(p.x, p.y, p.z);
+  scene.add(body);
+  others.set(p.id, { body, t: p, anim: newAnim() });
+}
+function connect() {
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+  ws.onopen = () => {
+    msg.hidden = true;
+    if (joined || pending) send({ type: 'join', name: myName || pending });
+    else note.textContent = 'Pumili o mag-type ng pangalan.';
+  };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'names') return markTaken(m.names);
+    if (m.type === 'joined') return enter(m.name);
+    if (m.type === 'denied') return denied(m.name);
+    if (m.type === 'event') return toast(m.text);
+    if (m.type === 'emote') return joined && playEmote(m.id, m.emote);
+    if (m.type === 'video') return setVideo(m);
+    if (m.type === 'sky') return setSky(m.at);
+    if (m.type === 'door') return doorForce = m.force;
+    if (m.type === 'basket') return basket = m;
+    if (m.type === 'planks') return setPlanks(m.list);
+    if (m.type === 'plank') return addPlank(m.plank);
+    if (m.type === 'unplank') return removePlank(m.id);
+    if (m.type === 'linked') {
+      linknote.textContent = m.ok ? '' : m.text;
+      if (m.ok) { link.value = ''; link.blur(); menuOpen = false; toast(m.text); }
+      return;
+    }
+    if (m.type === 'rtc') return onSignal(m.from, m.data);
+    if (m.type === 'chat') return addChat(m.name, m.text, m.color);
+    if (m.type !== 'state' || !joined) return;
+    const seen = new Set();
+    for (const p of m.players) {
+      if (p.id === m.you) { myId = p.id; shirt.material.color.set(p.color);
+        if (myColor !== p.color) {
+          myColor = p.color;
+          if (myTag) player.remove(myTag);
+          player.add(myTag = nameTag(myName, myColor));
+        }
+        continue; }
+      seen.add(p.id);
+      // The newer player starts the voice connection, so only one side calls
+      if (m.you > p.id && !peers.has(p.id)) callPeer(p.id);
+      if (others.has(p.id)) others.get(p.id).t = p; else addOther(p);
+    }
+    for (const id of peers.keys()) if (!seen.has(id)) dropPeer(id);
+    for (const [id, o] of others) if (!seen.has(id)) { scene.remove(o.body); others.delete(id); }
+  };
+  ws.onclose = () => { dropPeers(); msg.textContent = 'Nawala ang koneksyon. Kumokonekta ulit...'; msg.hidden = false; setTimeout(connect, 2000); };
+}
+const NAMES = ['Marvin', 'Jaymart', 'Lhyra', 'Aubrey', 'Trixie', 'Andrea', 'Alfred', 'Ernie', 'Paul', 'Khiester'];
+const login = $('login'), chat = $('chat'), say = $('say'), own = $('own'), note = $('note'),
+  toggle = $('toggle'), dot = $('dot'), bar = $('bar'), mic = $('mic'), speaker = $('speaker');
+const send = m => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
+const isTaken = name => taken.includes(name.toLowerCase());
+function replay(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+function ask(name) {
+  name = name.replace(/\s+/g, ' ').trim();
+  if (joined || pending) return;
+  if (!name) { note.textContent = 'Mag-type muna ng pangalan.'; return replay(login, 'shake'); }
+  if (isTaken(name)) return denied(name);
+  if (ws?.readyState !== 1) { note.textContent = 'Kumokonekta pa, sandali lang.'; return; }
+  pending = name; note.textContent = 'Pumapasok...';
+  if (!document.fullscreenElement) root.requestFullscreen?.()?.catch(() => {});
+  send({ type: 'join', name });
+}
+function enter(name) {
+  myName = name; pending = '';
+  if (joined) return;
+  joined = true;
+  restart();
+  login.classList.add('leaving');
+  setTimeout(() => { if (joined) login.hidden = true; }, 300);
+  bar.hidden = false;
+  document.body.classList.remove('lobby');
+  own.blur();
+  toast(`Welcome, ${name}!`);
+}
+function backToLobby() {
+  plankOn = false; seat = null; buildBar.hidden = removeBtn.hidden = true; ghost.visible = false; pickPlank(null); act.hidden = true; hotbar.hidden = true; dropBtn.hidden = true;
+  joined = false; myName = ''; pending = ''; myColor = ''; myTag = null;
+  player.remove(...player.children.filter(c => c.isSprite));
+  Object.assign(myAnim, newAnim());
+  for (const o of others.values()) scene.remove(o.body);
+  others.clear();
+  dropPeers();
+  setVideo({ playing: false });
+  endStick();
+  if (micTrack) { micTrack.stop(); setMic(null); }
+  setChat(false); bar.hidden = true;
+  $('peek').textContent = $('log').textContent = '';
+  unread = 0; dot.hidden = true;
+  login.hidden = false; login.classList.remove('leaving');
+  document.body.classList.add('lobby');
+}
+function denied(name) {
+  pending = '';
+  if (joined) backToLobby();
+  note.textContent = `May gumagamit na ng "${name}". Pumili ng iba.`;
+  replay(login, 'shake');
+}
+login.addEventListener('animationend', e => { if (e.target === login) login.classList.remove('shake'); });
+login.addEventListener('submit', e => { e.preventDefault(); ask(own.value); });
+const buttons = NAMES.map((name, i) => {
+  const button = document.createElement('button');
+  button.type = 'button'; button.textContent = name;
+  button.style.animationDelay = `${i * 50}ms`;
+  button.addEventListener('click', () => ask(name));
+  $('names').append(button);
+  return button;
+});
+function markTaken(names) {
+  taken = names.map(n => n.toLowerCase());
+  for (const b of buttons) {
+    b.disabled = isTaken(b.textContent);
+    b.classList.toggle('taken', b.disabled);
+  }
+  if (joined || pending) return;
+  const custom = names.filter(n => !NAMES.some(x => x.toLowerCase() === n.toLowerCase()));
+  note.textContent = custom.length ? `Kinuha na rin: ${custom.join(', ')}` : 'Pumili o mag-type ng pangalan.';
+}
+
+function toast(text) {
+  const line = document.createElement('li');
+  line.textContent = text;
+  $('toasts').append(line);
+  while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
+  setTimeout(() => line.remove(), 3000);
+}
+function setChat(open) {
+  chat.classList.toggle('open', open);
+  toggle.setAttribute('aria-expanded', open);
+  if (open) { unread = 0; dot.hidden = true; $('peek').textContent = ''; $('log').scrollTop = $('log').scrollHeight; }
+  else say.blur();
+}
+const chatOpen = () => chat.classList.contains('open');
+toggle.addEventListener('click', () => { toggle.blur(); setChat(!chatOpen()); });
+function addChat(name, text, color) {
+  const line = document.createElement('li');
+  const who = document.createElement('b');
+  who.textContent = `${name}: `;
+  who.style.color = color === '#fdd835' ? '#8a6d00' : color;
+  line.append(who, text);
+  $('log').append(line);
+  while ($('log').children.length > 30) $('log').firstChild.remove();
+  $('log').scrollTop = $('log').scrollHeight;
+  if (!chatOpen() && name !== myName) {
+    dot.textContent = ++unread > 9 ? '9+' : unread;
+    dot.hidden = false;
+    const bubble = document.createElement('li');
+    bubble.append(...line.cloneNode(true).childNodes);
+    bubble.addEventListener('click', () => setChat(true));
+    $('peek').append(bubble);
+    while ($('peek').children.length > 3) $('peek').firstChild.remove();
+    setTimeout(() => bubble.remove(), 5000);
+  }
+}
+chat.addEventListener('submit', e => {
+  e.preventDefault();
+  const text = say.value.trim();
+  if (text && ws?.readyState === 1) { send({ type: 'chat', text }); say.value = ''; }
+});
+say.addEventListener('focus', () => { for (const k in keys) keys[k] = false; });
+addEventListener('keydown', e => {
+  if (!joined) return;
+  if (e.code === 'Escape') setChat(false);
+  else if (e.code === 'Enter' && e.target === document.body) { e.preventDefault(); setChat(true); say.focus(); }
+});
+// ----- Voice chat (WebRTC) -----
+const peers = new Map();
+let micTrack = null, micBusy = false, speakerOn = true;
+function makePeer(id) {
+  dropPeer(id);
+  const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+  const audio = new Audio();
+  audio.autoplay = true; applyVoice(audio);
+  pc.onicecandidate = e => { if (e.candidate) send({ type: 'rtc', to: id, data: { candidate: e.candidate } }); };
+  pc.ontrack = e => { audio.srcObject = new MediaStream([e.track]); audio.play().catch(() => {}); };
+  peers.set(id, { pc, audio, sender: null });
+  return peers.get(id);
+}
+function dropPeer(id) {
+  const peer = peers.get(id);
+  if (!peer) return;
+  peer.pc.close(); peer.audio.srcObject = null; peers.delete(id);
+}
+function dropPeers() { for (const id of [...peers.keys()]) dropPeer(id); }
+async function callPeer(id) {
+  if (!window.RTCPeerConnection) return;
+  const peer = makePeer(id);
+  try {
+    peer.sender = peer.pc.addTransceiver('audio', { direction: 'sendrecv' }).sender;
+    await peer.sender.replaceTrack(micTrack);
+    await peer.pc.setLocalDescription(await peer.pc.createOffer());
+    send({ type: 'rtc', to: id, data: { sdp: peer.pc.localDescription } });
+  } catch (e) { console.warn('voice', e); }
+}
+async function onSignal(id, data) {
+  if (!joined || !window.RTCPeerConnection) return;
+  try {
+    if (data.sdp?.type === 'offer') {
+      const peer = makePeer(id);
+      await peer.pc.setRemoteDescription(data.sdp);
+      const line = peer.pc.getTransceivers()[0];
+      line.direction = 'sendrecv';
+      peer.sender = line.sender;
+      await peer.sender.replaceTrack(micTrack);
+      await peer.pc.setLocalDescription(await peer.pc.createAnswer());
+      send({ type: 'rtc', to: id, data: { sdp: peer.pc.localDescription } });
+    } else if (data.sdp) await peers.get(id)?.pc.setRemoteDescription(data.sdp);
+    else if (data.candidate) await peers.get(id)?.pc.addIceCandidate(data.candidate);
+  } catch (e) { console.warn('voice', e); }
+}
+function setMic(track) {
+  micTrack = track;
+  for (const p of peers.values()) p.sender?.replaceTrack(track).catch(() => {});
+  mic.classList.toggle('off', !track);
+  mic.setAttribute('aria-pressed', !!track);
+}
+mic.addEventListener('click', async () => {
+  mic.blur();
+  if (micBusy) return;
+  if (micTrack) { micTrack.stop(); setMic(null); return toast('Naka-off ang mic'); }
+  if (!navigator.mediaDevices) return toast('Kailangan ng https para gumana ang mic');
+  micBusy = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    setMic(stream.getAudioTracks()[0]);
+    toast('Naka-on ang mic');
+  } catch { toast('Hindi mabuksan ang mic. I-allow ito sa browser.'); }
+  micBusy = false;
+});
+speaker.addEventListener('click', () => {
+  speaker.blur();
+  speakerOn = !speakerOn;
+  speaker.classList.toggle('off', !speakerOn);
+  speaker.setAttribute('aria-pressed', speakerOn);
+  for (const p of peers.values()) { applyVoice(p.audio); p.audio.play().catch(() => {}); }
+});
+// Some phones only start audio after a tap
+addEventListener('pointerdown', () => { for (const p of peers.values()) if (p.audio.srcObject) p.audio.play().catch(() => {}); });
+
+// ----- Menu and emotes (upper right) -----
+const panels = [[$('restBtn'), $('restMenu')], [$('emoteBtn'), $('emotes')], [$('menuBtn'), $('menu')]];
+function openPanel(which) {
+  for (const [button, panel] of panels) {
+    const open = panel === which && !panel.classList.contains('open');
+    panel.classList.toggle('open', open);
+    button.setAttribute('aria-expanded', open);
+  }
+}
+// Phones send no "click" for a second finger while the joystick is held, so react to the touch itself
+function tap(button, action) {
+  button.addEventListener('pointerdown', e => { e.preventDefault(); action(); });
+  button.addEventListener('click', e => { if (e.detail === 0) { button.blur(); action(); } });
+}
+for (const [button, panel] of panels) tap(button, () => openPanel(panel));
+view.addEventListener('pointerdown', () => openPanel(null));
+addEventListener('keydown', e => { if (e.code === 'Escape') openPanel(null); });
+function pick(button, action) {
+  button.addEventListener('click', () => { button.blur(); openPanel(null); action(); });
+}
+for (const button of document.querySelectorAll('[data-rest]'))
+  tap(button, () => {
+    openPanel(null);
+    const goal = Number(button.dataset.rest);
+    if (!joined) return;
+    if (goal && (seat || !ground || vault || standT > 0 || slideT > 0)) return toast('Tumayo muna sa lupa bago gawin ito');
+    restGoal = goal; restReleased = false;
+  });
+pick($('howto'), () => $('help').hidden = false);
+$('help').addEventListener('click', () => $('help').hidden = true);
+pick($('again'), () => restartPressed = true);
+pick($('rename'), () => {
+  send({ type: 'leave' });
+  backToLobby();
+  own.value = '';
+  note.textContent = 'Pumili o mag-type ng bagong pangalan.';
+});
+full.addEventListener('click', () => openPanel(null));
+for (const button of document.querySelectorAll('[data-emote]'))
+  tap(button, () => { openPanel(null); send({ type: 'emote', emote: button.dataset.emote }); });
+// Keyboard: 1 = Hi, 2 = Turo (works while walking)
+addEventListener('keydown', e => {
+  if (!joined || e.repeat || e.target.tagName === 'INPUT') return;
+  const emote = { Digit1: 'hi', Digit2: 'point', Digit3: 'dance', Digit4: 'lol' }[e.code];
+  if (emote) send({ type: 'emote', emote });
+});
+function playEmote(id, emote) {
+  const mine = id === myId, o = others.get(id);
+  if (!mine && !o) return;
+  const body = mine ? player : o.body, a = mine ? myAnim : o.anim;
+  if (a.bubble) body.remove(a.bubble);
+  if (a.w < 0.02) a.point = emote === 'point' ? 1 : 0;
+  a.emote = emote; a.emoteT = emote === 'lol' ? 2.8 : 1.8;
+  a.bubble = emote === 'lol' ? laughFace() : nameTag(emote === 'hi' ? '👋 Hi!' : emote === 'dance' ? '💃' : '👉');
+  a.bubble.position.y = emote === 'lol' ? 3.65 : 3.3;
+  a.bubble.scale.set(2 * a.w, 0.5 * a.w, 1);
+  if (emote === 'lol' && mine) beep(523, 392, 523, 392, 523, 392, 659);
+  body.add(a.bubble);
+}
+
+// The video is a web player laid over the 3D screen, bent to match the camera angle
+const tv = $('tv'), use = $('use'), playBtn = $('playBtn'), dock = $('dock'), linkform = $('linkform'), link = $('link');
+const point = new THREE.Vector3();
+let menuOpen = false, tvQuad = null;
+function toScreen(x, y, z) {
+  point.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+  if (point.z > -0.2) return null; // behind the camera
+  point.applyMatrix4(camera.projectionMatrix);
+  return [(point.x + 1) / 2 * innerWidth, (1 - point.y) / 2 * innerHeight];
+}
+function setVideo(v) {
+  videoOn = v.playing;
+  const src = v.playing ? `${v.src}?autoplay=1&playsinline=1&enablejsapi=1&fs=0${v.start && v.src.includes('youtube') ? `&start=${v.start}` : ''}` : '';
+  if (src === (tv.getAttribute('src') || '')) return;
+  tvMuted = false;
+  if (src) tv.src = src; else tv.removeAttribute('src');
+}
+// Humihina ang tunog ng TV habang lumalayo: buo hanggang 8 bloke, halos pabulong na sa 30
+const NEAR_SOUND = 8, FAR_SOUND = 30, MIN_VOLUME = 5;
+// Hindi pinapayagan ng iPhone/iPad na hinaan ang video, kaya pina-mute na lang pag malayo
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+let volumeSent = 0, tvMuted = false;
+// Volume mula sa menu (0 hanggang 1), naaalala sa device
+function savedVolume(key) {
+  try { const v = localStorage.getItem(key); if (v !== null) return THREE.MathUtils.clamp(Number(v) || 0, 0, 100) / 100; } catch {}
+  return 1;
+}
+let voiceVol = savedVolume('voiceVol'), musicVol = savedVolume('musicVol');
+function applyVoice(audio) { audio.volume = voiceVol; audio.muted = !speakerOn || voiceVol === 0; }
+for (const key of ['voiceVol', 'musicVol']) {
+  const slider = $(key), out = slider.parentElement.querySelector('output');
+  slider.value = Math.round((key === 'voiceVol' ? voiceVol : musicVol) * 100);
+  out.textContent = slider.value + '%';
+  slider.addEventListener('input', () => {
+    out.textContent = slider.value + '%';
+    if (key === 'voiceVol') { voiceVol = slider.value / 100; for (const p of peers.values()) applyVoice(p.audio); }
+    else { musicVol = slider.value / 100; volumeSent = 0; }
+    try { localStorage.setItem(key, slider.value); } catch {}
+  });
+  slider.addEventListener('change', () => slider.blur());
+}
+function tvCommand(youtube, player, value) {
+  const message = tv.src.includes('youtube')
+    ? { event: 'command', func: youtube, args: value === undefined ? [] : [value] }
+    : { context: 'player.js', version: '0.0.11', method: player, value };
+  tv.contentWindow?.postMessage(JSON.stringify(message), '*');
+}
+function updateVolume() {
+  if (!videoOn || performance.now() - volumeSent < 250) return;
+  volumeSent = performance.now();
+  const away = Math.hypot(pos.x, pos.z - SCREEN.z);
+  const loud = 1 - THREE.MathUtils.clamp((away - NEAR_SOUND) / (FAR_SOUND - NEAR_SOUND), 0, 1);
+  tvCommand('setVolume', 'setVolume', Math.round((MIN_VOLUME + (100 - MIN_VOLUME) * loud * loud) * musicVol));
+  // Naka-mute pag 0% ang slider, o (sa iPhone/iPad) pag malayo
+  const quiet = musicVol === 0 || (isIOS && away > (tvMuted ? 20 : 22));
+  if (quiet) { tvMuted = true; tvCommand('mute', 'mute'); }
+  else if (tvMuted) { tvMuted = false; tvCommand('unMute', 'unmute'); }
+}
+function updateScreen() {
+  updateVolume();
+  near = joined && Math.abs(pos.x) < 7 && pos.z > SCREEN.z && pos.z - SCREEN.z < 8;
+  use.hidden = !near;
+  if (!near) menuOpen = false;
+  camera.updateMatrixWorld();
+  const l = -SCREEN.w / 2, t = SCREEN.y + SCREEN.h;
+  const q = [[l, t], [-l, t], [-l, SCREEN.y], [l, SCREEN.y]].map(([x, y]) => toScreen(x, y, SCREEN.z));
+  tvQuad = camera.position.z > SCREEN.z && q.every(Boolean) ? q : null;
+  const show = videoOn && !!tvQuad;
+  tv.hidden = !videoOn;
+  tv.style.visibility = show ? 'visible' : 'hidden';
+  panelMesh.material = videoOn ? holeMaterial : idleMaterial;
+  if (!near || !videoOn) setTouch(false);
+  const touching = document.body.classList.contains('touchtv');
+  dock.hidden = !(near && (menuOpen || touching));
+  linkform.hidden = playBtn.hidden = $('pasteBtn').hidden = $('linknote').hidden = $('songs').hidden = !menuOpen;
+  touchBtn.hidden = !videoOn;
+  playBtn.textContent = videoOn ? '⏸ Itigil' : '▶ I-play';
+  if (dock.hidden) link.blur();
+  if (!show) return;
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
+  const ax = x1 - x2, bx = x3 - x2, sx = x0 - x1 + x2 - x3;
+  const ay = y1 - y2, by = y3 - y2, sy = y0 - y1 + y2 - y3;
+  const den = ax * by - bx * ay, g = (sx * by - bx * sy) / den, h = (ax * sy - sx * ay) / den;
+  tv.style.transform = `matrix3d(${(x1 - x0 + g * x1) / 640},${(y1 - y0 + g * y1) / 640},0,${g / 640},` +
+    `${(x3 - x0 + h * x3) / 360},${(y3 - y0 + h * y3) / 360},0,${h / 360},0,0,1,0,${x0},${y0},0,1)`;
+}
+const touchBtn = $('touchBtn');
+function setTouch(on) {
+  document.body.classList.toggle('touchtv', on);
+  touchBtn.textContent = on ? '✔ Tapos na' : '👆 Galawin ang video';
+}
+touchBtn.addEventListener('click', () => { touchBtn.blur(); setTouch(!document.body.classList.contains('touchtv')); });
+const toggleVideo = () => send({ type: 'video', action: 'toggle' });
+// Ang E ay nagbubukas at nagsasara ng panel
+const toggleMenu = () => { menuOpen = !menuOpen; if (menuOpen) setTouch(false); };
+tap(use, toggleMenu);
+addEventListener('keydown', e => {
+  if (e.code !== 'KeyE' || e.repeat || e.target.tagName === 'INPUT') return;
+  if (near && (seat || !target())) toggleMenu();
+  else { doAct(); keys.KeyE = false; }
+});
+playBtn.addEventListener('click', () => { playBtn.blur(); toggleVideo(); });
+// Pindutin ang TV mismo: kung patay, magpe-play; kung naka-play, magagalaw ang video
+function onTv(x, y) {
+  if (!tvQuad) return false;
+  const sides = tvQuad.map(([ax, ay], i) => {
+    const [bx, by] = tvQuad[(i + 1) % 4];
+    return (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+  });
+  return sides.every(v => v >= 0) || sides.every(v => v <= 0);
+}
+let press = null;
+view.addEventListener('pointerdown', e => press = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp });
+view.addEventListener('pointerup', e => {
+  if (!press || e.pointerId !== press.id) return;
+  const quick = e.timeStamp - press.t < 400 && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 12;
+  press = null;
+  if (!quick || !near || !onTv(e.clientX, e.clientY)) return;
+  menuOpen = true; // bubukas lang ang menu; hindi nagagalaw ang video
+  setTouch(false);
+});
+link.addEventListener('focus', () => { for (const k in keys) keys[k] = false; });
+link.addEventListener('keydown', e => { if (e.key === 'Escape') { menuOpen = false; link.blur(); } });
+linkform.addEventListener('submit', e => {
+  e.preventDefault();
+  if (!link.value.trim()) return linknote.textContent = 'I-paste muna ang link.';
+  if (ws?.readyState !== 1) return linknote.textContent = 'Walang koneksyon, subukan ulit.';
+  linknote.textContent = 'Nilalagay...';
+  send({ type: 'video', action: 'set', url: link.value });
+});
+const linknote = $('linknote');
+// Mga kantang pwedeng piliin sa TV
+for (const [id, title] of [['5Vq1-3PxhpQ','Alice'],['odH09ua1CeE','Bagyo'],['N1jS3qAtkRk','Panaginip'],['8iytVJ3o2eA','The One That Got Away'],['gLIQNpsHnJk','Totoong Tayo'],['c8Ho38yT77o','Porque'],['iEsYi8GhLBI','Titibo-tibo']]) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = '🎵 ' + title;
+  b.addEventListener('click', () => {
+    b.blur();
+    if (ws?.readyState !== 1) return linknote.textContent = 'Walang koneksyon, subukan ulit.';
+    linknote.textContent = 'Nilalagay...';
+    send({ type: 'video', action: 'set', url: 'https://youtu.be/' + id });
+  });
+  $('songs').append(b);
+}
+$('pasteBtn').addEventListener('click', async () => {
+  try { link.value = await navigator.clipboard.readText(); linkform.requestSubmit(); }
+  catch { linknote.textContent = 'Pindutin nang matagal ang kahon para mag-paste.'; link.focus(); }
+});
+
+connect();
+
+let baseFov;
+function update(dt) {
+  const input = readInput(dt);
+  if (!joined) input.x = input.z = 0;
+  if (!joined) bench.close(false);
+  if (bench.active) { input.x = input.z = 0; jumpPressed = restartPressed = duckTap = false; }
+  if (standT > 0) { input.x = input.z = 0; jumpPressed = false; }
+  if (seat && !input.x && !input.z) sitReleased = true; // bitawan muna ang joystick bago makatayo gamit ito
+  if (seat && (restartPressed || (sitT <= 0 && (jumpPressed || (sitReleased && (input.x || input.z)))))) { stand(); jumpPressed = false; }
+  if (seat) { input.x = input.z = 0; jumpPressed = false; }
+  if (restGoal && !input.x && !input.z) restReleased = true;
+  if (restGoal && (jumpPressed || (restReleased && (input.x || input.z)))) restGoal = 0;
+  const resting = restGoal > 0 || myAnim.rest > 0.05;
+  if (resting) { input.x = input.z = 0; jumpPressed = false; }
+  if (restartPressed || pos.y < -12) restart();
+  // Kusang bumubukas kapag may lumapit; pwede pa ring isara o buksan gamit ang E
+  const reach = doorAuto ? 3.4 : 2.8;
+  const close = p => Math.hypot(p.x - 17, p.z + 5) < reach;
+  doorAuto = (joined && close(pos)) || [...others.values()].some(o => close(o.body.position));
+  doorOpen = doorForce ?? doorAuto;
+  door.rotation.y += ((doorOpen ? 1.6 : 0) - door.rotation.y) * ease(8, dt);
+  const swung = door.rotation.y > 1.2;
+  doorSolid[0] = swung ? 999 : 17;
+  leafSolid[0] = swung ? 16.2 : 999;
+
+  const ox = pos.x, oy = pos.y, oz = pos.z;
+  const down = !resting && (duckHeld || padDuck || !!keys.KeyC);
+  if (!ground && !seat && joined && !myAnim.sit && !resting && (down || duckTap)) airTuck = true;
+  if (ground || seat || !joined) airTuck = false; // tuloy ang yuko hanggang lumapag
+  // myFast ay galing sa nakaraang frame: tumatakbo ba bago pinindot
+  if (!resting && (duckTap || (down && !duckWas)) && myFast && ground && joined && !seat && slideT <= -0.25) {
+    slideT = SLIDE;
+    slideDir = player.rotation.y;
+    whoosh();
+  }
+  duckWas = down; duckTap = false;
+  if (seat || jumpPressed || !joined) slideT = 0;
+  const sliding = slideT > 0;
+  crouching = joined && !seat && (down || sliding || airTuck);
+  const speed = crouching && !airTuck ? 3 : running ? 10.5 : 6;
+  let mx = (input.x * Math.cos(yaw) + input.z * Math.sin(yaw)) * speed * dt;
+  let mz = (input.z * Math.cos(yaw) - input.x * Math.sin(yaw)) * speed * dt;
+  if (sliding) { // mabilis sa umpisa, bumabagal; puwedeng ilihis nang kaunti gamit ang joystick
+    if (input.x || input.z) {
+      const want = Math.atan2(input.x * Math.cos(yaw) + input.z * Math.sin(yaw), input.z * Math.cos(yaw) - input.x * Math.sin(yaw));
+      slideDir += Math.atan2(Math.sin(want - slideDir), Math.cos(want - slideDir)) * ease(2.5, dt);
+    }
+    const v = 4 + 14 * (slideT / SLIDE) ** 1.5;
+    mx = Math.sin(slideDir) * v * dt; mz = Math.cos(slideDir) * v * dt;
+    player.rotation.y = slideDir;
+  }
+  if (slideT > -1) slideT -= dt;
+  pos.x += mx; pos.z += mz;
+  if (Math.abs(pos.x) < SCREEN.w / 2 + 0.7 && Math.abs(pos.z - SCREEN.z + 0.25) < 0.65)
+    pos.z = SCREEN.z - 0.25 + (pos.z > SCREEN.z - 0.25 ? 0.65 : -0.65);
+  // Solid things: push the player back out on the nearest side
+  for (const [x, z, hw, hd] of solids) {
+    const dx = pos.x - x, dz = pos.z - z, gx = hw + R, gz = hd + R;
+    if (Math.abs(dx) >= gx || Math.abs(dz) >= gz || pos.y >= 3) continue;
+    if (gx - Math.abs(dx) < gz - Math.abs(dz)) pos.x = x + Math.sign(dx) * gx;
+    else pos.z = z + Math.sign(dz) * gz;
+  }
+
+  coyote = ground ? 0.1 : coyote - dt;
+  buffer = jumpPressed ? 0.12 : buffer - dt;
+  if (buffer > 0 && coyote > 0 && joined) { vy = 10; buffer = coyote = 0; beep(330, 494); }
+  vy -= 25 * dt;
+  pos.y += vy * dt;
+  ground = null;
+  for (const b of blocks) {
+    if (!overlaps(b)) continue;
+    const h = b.h ?? 1, top = b.mesh.position.y + h / 2;
+    if (vy <= 0 && oy >= top - 0.3) { pos.y = top; ground = b; vy = 0; }
+    else if (vy > 0 && oy + H <= top - h + 0.3) { pos.y = top - h - H; vy = 0; }
+    else { pos.x = ox; pos.z = oz; } // hit the side of a block
+  }
+  jumpPressed = restartPressed = false;
+  const inside = Math.abs(pos.x - 17) < 3.35 && Math.abs(pos.z + 8) < 3;
+  if (inside && pos.y > 1.4) { pos.y = 1.4; vy = Math.min(vy, 0); }
+  if (!SEATS.some(([x, z]) => Math.hypot(pos.x - x, pos.z - z) < 1.4)) sitArmed = true;
+  if (!seat && !resting && sitArmed && joined && ground && !sliding && !airTuck && !vault && standT <= 0) {
+    const chair = touchSeat();
+    if (chair) { seat = chair; sitT = STAND; sitFrom = pos.clone(); sitArmed = sitReleased = false; }
+  }
+  if (seat) { // lilipat at iikot nang dahan-dahan papunta sa upuan
+    sitT = Math.max(0, sitT - dt);
+    const m = THREE.MathUtils.smoothstep(1 - sitT / STAND, 0, 0.75), mix = THREE.MathUtils.lerp, f = sitFrom;
+    pos.set(mix(f.x, seat[0], m), mix(f.y, 0.18, m) + Math.sin(Math.PI * m) * 0.18, mix(f.z, seat[1], m));
+    vy = 0; standT = 0; turn(player, seat[2], dt);
+    if (!sitT) player.rotation.y = seat[2];
+  }
+  if (standT > 0) { // yuko muna paharap, saka aangat palayo sa upuan
+    standT = Math.max(0, standT - dt);
+    const t = 1 - standT / STAND, m = THREE.MathUtils.smoothstep(t, 0.25, 1), f = standFrom;
+    pos.set(THREE.MathUtils.lerp(f.x, f.tx, m), 0.18 * (1 - m) + Math.sin(Math.PI * m) * 0.18, THREE.MathUtils.lerp(f.z, f.tz, m));
+    vy = 0;
+  }
+
+  if (!vault && airTuck && pos.y > 0.15) {
+    vault = findVault(pos, player.rotation.y);
+    if (vault) whoosh();
+  }
+  if (vault) { // lusot sa bintana: ipinapantay sa butas habang tumatawid
+    vault.t += dt;
+    const m = Math.min(1, vault.t / 0.4), mix = THREE.MathUtils.lerp;
+    pos.set(mix(vault.x, vault.tx, m), mix(vault.y, 0.55, Math.min(1, m * 3)), mix(vault.z, vault.tz, m));
+    player.rotation.y = Math.atan2(vault.tx - vault.x, vault.tz - vault.z);
+    vy = 0; ground = null; airTuck = true;
+    if (m === 1 || seat) vault = null;
+  }
+  const moving = input.x || input.z;
+  myFast = !!(running && moving && !seat && !crouching);
+  if (moving && !sliding && !vault) turn(player, Math.atan2(mx, mz), dt);
+  animate(player, myAnim, dt, moving && !sliding, !ground && !seat && !myAnim.sit, crouching && !sliding && !!ground);
+  slidePose(player, myAnim, dt, sliding);
+  tuckPose(player, myAnim, dt, airTuck);
+  sitPose(player, myAnim, dt, !!seat);
+  restPose(player, myAnim, dt, restGoal);
+  updateDust(dt);
+  const todo = joined && !seat ? target() : null;
+  act.hidden = !joined || !todo || bench.active;
+  promptText(act, todo?.label ?? '');
+
+  for (const o of others.values()) {
+    const goal = new THREE.Vector3(o.t.x, o.t.y, o.t.z);
+    const far = Math.hypot(goal.x - o.body.position.x, goal.z - o.body.position.z) > 0.15;
+    o.body.position.lerp(goal, ease(12, dt));
+    turn(o.body, o.t.r, dt);
+    animate(o.body, o.anim, dt, far, !o.t.s && o.t.y > 0.05 && !o.anim.sit, o.t.c && !o.t.s && !o.t.sl);
+    slidePose(o.body, o.anim, dt, o.t.sl && !o.t.s);
+    tuckPose(o.body, o.anim, dt, o.t.tk && !o.t.s);
+    sitPose(o.body, o.anim, dt, o.t.s);
+    restPose(o.body, o.anim, dt, o.t.rs || 0);
+  }
+  sent += dt;
+  if (sent > 0.06 && ws?.readyState === 1) {
+    sent = 0;
+    ws.send(JSON.stringify({ type: 'move', x: pos.x, y: pos.y, z: pos.z, r: player.rotation.y, s: !!seat, c: crouching, pr: myParrot, f: myFast, sl: slideT > 0, tk: airTuck, rs: restGoal, ut: cableOn }));
+  }
+
+  const fx = Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = Math.cos(yaw) * Math.cos(pitch);
+  const zoomed = inside ? 0 : dist;
+  const eye = 0.35 * myAnim.duck + 0.55 * myAnim.slide + 0.5 * Math.min(1, myAnim.rest) + 0.3 * Math.max(0, myAnim.rest - 1); // camera goes down too
+  baseFov ??= camera.fov;
+  const fov = baseFov + 9 * myAnim.slide; // lumalapad ang tanaw para ramdam ang bilis
+  if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  player.visible = zoomed > 0;
+  if (zoomed > 0) {
+    camera.position.set(pos.x + fx * dist, pos.y + 1.5 - eye + fy * dist, pos.z + fz * dist);
+    camera.lookAt(pos.x, pos.y + 1.5 - eye, pos.z);
+  } else {
+    if (!seat) player.rotation.y = yaw + Math.PI;
+    camera.position.set(pos.x, pos.y + (seat ? 1.7 : 1.95 - eye), pos.z);
+    camera.lookAt(pos.x - fx, camera.position.y - fy, pos.z - fz);
+  }
+  refreshFriends();
+  if (input.x || input.z) watching = null; // walking brings the view back to you
+  const friend = others.get(watching);
+  if (friend) {
+    const f = friend.body.position;
+    player.visible = true;
+    camera.position.set(f.x + fx * 7, f.y + 1.5 + Math.max(fy, 0.2) * 7, f.z + fz * 7);
+    camera.lookAt(f.x, f.y + 1.5, f.z);
+  }
+  bench.update(dt);
+  bench.aimCamera(dt);
+  if (bench.zoom > 0.3) player.visible = false;
+  for (const o of others.values()) o.body.visible = !(bench.zoom > 0.3 && Math.hypot(o.body.position.x - BENCH.x, o.body.position.z - BENCH.z) < 4);
+  updateScreen();
+  updateBasket();
+  updateCable();
+  updateParrots(dt);
+  updatePlanks();
+  if (seat) placePrompt(act, seat[0], 2.9, seat[1]);
+  else if (todo) placePrompt(act, ...todo.at);
+  if (!use.hidden) {
+    promptText(use, menuOpen ? 'Isara ang TV' : 'TV');
+    placePrompt(use, 0, SCREEN.y + 0.3, SCREEN.z);
+  }
+  camera.updateMatrixWorld();
+  drawPrompt(actHint, act, actNear(), dt);
+  drawPrompt(tvHint, use, tvNear(), dt);
+  if (bench.zoom) actHint.sprite.visible = tvHint.sprite.visible = false;
+  // character iginuguhit pagkatapos ng E kaya nasa harap siya
+  player.traverse(o => { if (o.material) { o.material.transparent = true; o.renderOrder = 21; } });
+  stepNight(dt);
+  stepSky();
+  blinkBulbs(performance.now() / 1000);
+  updateScenery(performance.now() / 1000);
+  waterTime.value = performance.now() / 1000; waterNight.value = dayMix;
+  sky.position.copy(camera.position);
+  for (const c of clouds) c.position.x = c.position.x > 120 ? -120 : c.position.x + dt * 0.8;
+  sun.position.set(pos.x + 12, pos.y + 22, pos.z + 14);
+  sun.target.position.copy(pos);
+  modBtn.hidden = !joined || myName.toLowerCase() !== 'marvin';
+  if (modBtn.hidden) modMenu.hidden = true;
+  hud.textContent = joined ? `${myName}  👥 ${others.size + 1}` : 'Ilagay ang pangalan';
+}
+
+restart();
+window.started = true;
+let last = performance.now();
+renderer.setAnimationLoop(now => {
+  update(THREE.MathUtils.clamp((now - last) / 1000, 0, 0.033));
+  last = now;
+  renderer.render(scene, camera);
+});
