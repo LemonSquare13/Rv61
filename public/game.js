@@ -1,6 +1,7 @@
 import * as THREE from './three.js';
 import { BENCH, createBench, makeCableItem, makeCableIcon } from './cable.js';
 import { OFFLINE } from './mode.js';
+import { createDirector } from './director.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.shadowMap.enabled = true;
@@ -2737,6 +2738,7 @@ let baseFov;
 function update(dt) {
   const input = readInput(dt);
   if (camLock) { yaw = camLock.yaw; pitch = camLock.pitch; } // para tugma ang direksyon ng lakad sa nakikita
+  director.control(input, dt); // AI Director: script ang may hawak ng joystick
   if (!joined) input.x = input.z = 0;
   if (!joined) bench.close(false);
   if (bench.active) { input.x = input.z = 0; jumpPressed = restartPressed = duckTap = false; }
@@ -2901,7 +2903,7 @@ function update(dt) {
     camera.position.set(pos.x + fx * dist, pos.y + 1.5 - eye + fy * dist, pos.z + fz * dist);
     camera.lookAt(pos.x, pos.y + 1.5 - eye, pos.z);
   } else {
-    if (!seat) player.rotation.y = yaw + Math.PI;
+    if (!seat && !director.running) player.rotation.y = yaw + Math.PI;
     camera.position.set(pos.x, pos.y + (seat ? 1.7 : 1.95 - eye), pos.z);
     camera.lookAt(pos.x - fx, camera.position.y - fy, pos.z - fz);
   }
@@ -2914,6 +2916,7 @@ function update(dt) {
     camera.position.set(f.x + fx * 7, f.y + 1.5 + Math.max(fy, 0.2) * 7, f.z + fz * 7);
     camera.lookAt(f.x, f.y + 1.5, f.z);
   }
+  director.aimCamera(dt);
   bench.update(dt);
   bench.aimCamera(dt);
   if (bench.zoom > 0.3) player.visible = false;
@@ -2932,7 +2935,7 @@ function update(dt) {
   camera.updateMatrixWorld();
   drawPrompt(actHint, act, actNear(), dt);
   drawPrompt(tvHint, use, tvNear(), dt);
-  if (bench.zoom) actHint.sprite.visible = tvHint.sprite.visible = false;
+  if (bench.zoom || director.cinematic) actHint.sprite.visible = tvHint.sprite.visible = false;
   // character iginuguhit pagkatapos ng E kaya nasa harap siya
   player.traverse(o => { if (o.material) { o.material.transparent = true; o.renderOrder = 21; } });
   stepNight(dt);
@@ -2948,6 +2951,29 @@ function update(dt) {
   if (modBtn.hidden) modMenu.hidden = true;
   hudText.textContent = joined ? `${myName}  👥 ${others.size + 1}` : 'Ilagay ang pangalan';
 }
+
+// ----- AI Director (mod menu): tingnan ang director.js -----
+const director = createDirector({
+  camera, player, pos, send, tap, toast, blocks, planks, others, modMenu,
+  seats: SEATS, // para sa paghahanap ng daan: bukas ang pinto pag lumapit, at iwasan ang dalawang puwedeng puwesto ng nakabukas na pinto
+  solids: () => [...solids.filter(s => s !== doorSolid && s !== leafSolid), [16.2, -4.2, 0.08, 0.8], [16.2, -5.8, 0.08, 0.8]],
+  get joined() { return joined; }, get name() { return myName; }, get id() { return myId; },
+  get yaw() { return yaw; }, set yaw(v) { yaw = v; },
+  get grounded() { return !!ground; }, get seated() { return !!seat; }, get sitArmed() { return sitArmed; },
+  get resting() { return restGoal > 0 || myAnim.rest > 0.05; }, get restAmount() { return myAnim.rest; },
+  get firstPerson() { return dist === 0 || (Math.abs(pos.x - 17) < 3.35 && Math.abs(pos.z + 8) < 3); },
+  get basket() { return basket; }, get parrot() { return myParrot; },
+  get botOn() { return botBtn.getAttribute('aria-checked') === 'true'; },
+  setRunning: on => running = on,
+  jump: () => jumpPressed = true, duck: holdDuck, duckTap: () => duckTap = true,
+  stand: () => seat && stand(), rest: goal => { restGoal = goal; restReleased = false; },
+  holdPlank(on, at) {
+    if (on && mine() && basket.held) send({ type: 'basket', action: 'hold' }); // isa lang ang hawak
+    plankOn = on; pin = on && at ? { ...at, keep: 20 } : null;
+  },
+  drop: dropBasket, buyParrot,
+  closeMod: () => modMenu.hidden = true,
+});
 
 restart();
 window.started = true;

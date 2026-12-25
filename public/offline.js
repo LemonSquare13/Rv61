@@ -100,6 +100,28 @@ function stepBot(dt) {
     bot.f = false; brain.end = 1 - brain.end; brain.wait = 1.2;
   }
 }
+// Mga kaibigan ni Marvin: players na ang AI Director script ang may hawak
+const pals = new Map(); // pangalan (maliit na titik) -> player
+function removePals(owner) {
+  for (const [key, p] of pals) if (p.owner === owner) { pals.delete(key); leave(p.id); }
+}
+function friendMessage(owner, m) {
+  if (m.off) return removePals(owner);
+  const s = m.state;
+  if (!s || ![s.x, s.z, s.r].every(Number.isFinite)) return;
+  const name = String(s.name || 'Kaibigan').slice(0, 16), key = name.toLowerCase();
+  let pal = pals.get(key);
+  if (!pal) {
+    if (pals.size >= 8 || [...players.values()].some(q => q.name.toLowerCase() === key)) return;
+    pal = { id: nextId++, name, color: pickColor(), bot: true, owner };
+    pals.set(key, pal); players.set(pal.id, pal);
+    sendNames(); announce(`${name} sumali sa laro`);
+  }
+  Object.assign(pal, { x: s.x, y: Number.isFinite(s.y) ? s.y : 0, z: s.z, r: s.r, s: s.s === true, f: s.f === true, pr: s.pr === true, rs: s.rs === 1 || s.rs === 2 ? s.rs : 0 });
+  const who = { id: pal.id, name: pal.name, color: pal.color };
+  if (['hi', 'point', 'dance', 'lol'].includes(m.emote)) sendPlayers(JSON.stringify({ type: 'emote', id: pal.id, emote: m.emote }));
+  if (typeof m.say === 'string') sendPlayers(JSON.stringify({ type: 'chat', ...who, text: m.say.slice(0, 100) }));
+}
 // Ang pinto at basket ay pareho para sa lahat
 // null = awtomatiko; true/false = pinilit gamit ang E hanggang makaalis ang lahat sa pinto
 let doorForce = null;
@@ -186,6 +208,7 @@ wss.on('connection', ws => {
       ws.lastMod = Date.now();
       return sendPlayers(JSON.stringify({ type: 'event', text }));
     }
+    if (p && m?.type === 'friend' && p.name.toLowerCase() === 'marvin') return friendMessage(id, m);
     if (p && m?.type === 'door' && typeof m.open === 'boolean') {
       if (Date.now() - (ws.lastDoor || 0) < 300 || distance(p, DOOR) > 4) return;
       ws.lastDoor = Date.now(); doorForce = m.open;
@@ -296,6 +319,7 @@ function leave(id) {
   const gone = players.get(id);
   if (!gone) return;
   players.delete(id);
+  removePals(id);
   // Walang totoong player na natira: alisin din si BaLiw
   if (bot && players.size === 1 && players.has(bot.id)) { players.delete(bot.id); bot = null; }
   // Kapag umalis ang may dala, maiiwan ang basket kung nasaan siya
