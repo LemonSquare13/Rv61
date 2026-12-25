@@ -269,7 +269,7 @@ const doorSolid = [17, -5, 0.8, 0.15];
 // Collision for the door panel once it has swung inward, so nobody walks through it
 const leafSolid = [999, -5.8, 0.08, 0.8];
 solids.push(doorSolid, leafSolid);
-let doorOpen = false, doorAuto = false, doorForce = null;
+let doorOpen = false, doorAuto = false, doorForce = null, doorSwing = 1;
 // Iisa lang ang basket; ang server ang may alam kung sino ang may dala
 let basket = { holder: null, held: false, x: -9.4, y: 0.06, z: 8.6 };
 // ----- Christmas lights around the roof -----
@@ -1002,6 +1002,22 @@ const overlaps = b => {
   return Math.abs(pos.x - p.x) < b.w / 2 + R && Math.abs(pos.z - p.z) < b.d / 2 + R &&
          pos.y < top - 0.001 && pos.y + H > top - h;
 };
+// Pag tumama sa gilid: dumulas sa kahabaan imbes na huminto; pag nasa loob na, itulak palabas
+function slideAlong(b, ox, oz) {
+  const nx = pos.x, nz = pos.z;
+  pos.x = ox; pos.z = oz;
+  if (overlaps(b)) {
+    if (b.id === undefined) return;
+    const c = b.mesh.position, dx = ox - c.x, dz = oz - c.z, gx = b.w / 2 + R, gz = b.d / 2 + R;
+    if (gx - Math.abs(dx) < gz - Math.abs(dz)) pos.x = c.x + (Math.sign(dx) || 1) * gx;
+    else pos.z = c.z + (Math.sign(dz) || 1) * gz;
+    return;
+  }
+  pos.x = nx;
+  if (!overlaps(b)) return;
+  pos.x = ox; pos.z = nz;
+  if (overlaps(b)) pos.z = oz;
+}
 // Smooth Roblox-style animation: every pose eases toward its target
 const ease = (speed, dt) => 1 - Math.exp(-speed * dt);
 function turn(body, goal, dt) {
@@ -1074,6 +1090,10 @@ function animate(body, a, dt, moving, airborne, duck) {
     } else { // braso: sumasama sa pagyuko ng katawan
       bend(part, part.userData.y, 0);
       part.rotation.x += lean * 0.4;
+      // Pag nakataas (Hi at sayaw), ipasok at ibaba nang konti ang balikat para hindi lumutang ang braso
+      const up = THREE.MathUtils.clamp((Math.abs(part.rotation.z) - 0.5) / 1.7, 0, 1);
+      part.position.x = (i === 2 ? 1 : -1) * (0.65 - 0.14 * up);
+      part.position.y -= 0.08 * up;
     }
   });
   for (const c of body.children) {
@@ -1427,6 +1447,19 @@ wood.magFilter = THREE.NearestFilter;
 const woodPaint = new THREE.MeshLambertMaterial({ map: wood });
 const planks = new Map(), plankGeo = new THREE.BoxGeometry(1, 1, 1);
 let plankOn = false;
+// Maliit na plank sa kanang kamay ng may hawak
+function holdPlank(body, a, has) {
+  const arm = body.children.filter(c => c.isGroup)[2];
+  let item = body.userData.plank;
+  if (!item) {
+    if (!has) return;
+    item = body.userData.plank = new THREE.Mesh(plankGeo, woodPaint);
+    item.scale.setScalar(0.42); item.position.set(0, -0.8, 0.22); item.castShadow = true;
+    arm.add(item);
+  }
+  item.visible = has;
+  if (has && a.rest < 0.001) arm.rotation.x -= 0.5 * (1 - Math.min(1, a.w)); // bahagyang nakaangat
+}
 function addPlank({ id, x, y, z }) {
   if (planks.has(id)) return;
   const mesh = new THREE.Mesh(plankGeo, woodPaint);
@@ -1451,10 +1484,11 @@ function aim(px, py) {
   return hit && { ...hit, block: blocks.find(b => b.mesh === hit.object) };
 }
 // Ghost plank: preview muna bago ilagay
-const ghostPaint = new THREE.MeshBasicMaterial({ map: wood, transparent: true, opacity: 0.55, depthWrite: false, depthTest: false });
+const ghostPaint = new THREE.MeshBasicMaterial({ map: wood, transparent: true, opacity: 0.55, depthWrite: false });
 const ghost = new THREE.Mesh(plankGeo, ghostPaint);
-ghost.add(new THREE.LineSegments(new THREE.EdgesGeometry(ghost.geometry), new THREE.LineBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true })));
-ghost.renderOrder = ghost.children[0].renderOrder = 22; // kita kahit nasa likod ng katawan mo
+ghost.add(new THREE.LineSegments(new THREE.EdgesGeometry(ghost.geometry), new THREE.LineBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.45 })));
+ghost.renderOrder = ghost.children[0].renderOrder = 22; // natatakpan ng katawan ang loob, guhit lang ang tumatagos
+ghost.scale.setScalar(1.01); // iwas kutitap kapag kapantay ng lupa o tubig
 ghost.visible = false; scene.add(ghost);
 const pickedPaint = new THREE.MeshLambertMaterial({ map: wood, color: '#ff9d8a', emissive: '#5a1200' });
 const buildBar = $('buildBar'), placeBtn = $('placeBtn'), removeBtn = $('removeBtn');
@@ -1476,7 +1510,7 @@ function pinAt(px, py) {
     x = cell(p.x + n.x * 0.01); z = cell(p.z + n.z * 0.01);
     y = n.y > 0.5 ? c.y + h / 2 + 0.5 : cell(p.y + n.y * 0.01);
   }
-  pin = { x, y, z, from: pos.clone() };
+  pin = { x, y, z, keep: Math.max(3.5, Math.hypot(x - pos.x, z - pos.z) + 1.5) };
 }
 // Kung walang tinap: sa harap mo, at pumapatong sa nandoon
 function inFront() {
@@ -1516,7 +1550,7 @@ function updatePlanks() {
   buildBar.hidden = !building;
   ghost.visible = building;
   if (building) {
-    if (pin && Math.hypot(pos.x - pin.from.x, pos.z - pin.from.z) > 0.8) pin = null;
+    if (pin && Math.hypot(pos.x - pin.x, pos.z - pin.z) > pin.keep) pin = null;
     plan = pin || inFront();
     ghost.position.set(plan.x, plan.y, plan.z);
     ghostPaint.color.set(blocked(plan) ? '#ff5a5a' : '#9dff9d');
@@ -1771,7 +1805,8 @@ modBtn.setAttribute('aria-label', 'Mod menu');
 modMenu.id = 'modMenu'; modMenu.hidden = modBtn.hidden = true;
 const freezeBtn = document.createElement('button'), farBtn = document.createElement('button');
 freezeBtn.type = farBtn.type = 'button';
-for (const [button, label] of [[freezeBtn, '☀️ Always day'], [farBtn, '📻 Rinig kahit malayo']]) {
+const botBtn = document.createElement('button'); botBtn.type = 'button';
+for (const [button, label] of [[freezeBtn, '☀️ Always day'], [farBtn, '📻 Rinig kahit malayo'], [botBtn, '🤖 Test subject']]) {
   button.textContent = label; button.className = 'switch';
   button.setAttribute('role', 'switch'); button.setAttribute('aria-checked', 'false');
 }
@@ -1782,8 +1817,8 @@ noPingBtn.setAttribute('role', 'switch'); noPingBtn.setAttribute('aria-checked',
 const pingTagBtn = document.createElement('button');
 pingTagBtn.type = 'button'; pingTagBtn.textContent = '📶 Show ping'; pingTagBtn.className = 'switch';
 pingTagBtn.setAttribute('role', 'switch');
-modMenu.append('Mod Menu', nightBtn, freezeBtn, farBtn, pingTagBtn, noPingBtn);
-for (const [button, key] of [[freezeBtn, 'freeze'], [farBtn, 'far'], [noPingBtn, 'noping']])
+modMenu.append('Mod Menu', nightBtn, freezeBtn, farBtn, pingTagBtn, noPingBtn, botBtn);
+for (const [button, key] of [[freezeBtn, 'freeze'], [farBtn, 'far'], [noPingBtn, 'noping'], [botBtn, 'bot']])
   tap(button, () => { bounce(button, 0); send({ type: 'mod', key }); });
 document.body.append(modBtn, modMenu);
 const bounce = (el, turn) => el.animate([{ scale: 1 }, { scale: 0.8, rotate: `${turn / 2}deg` }, { scale: 1.12 }, { scale: 1, rotate: `${turn}deg` }], { duration: 400, easing: 'ease-out' });
@@ -1865,6 +1900,51 @@ function nameTag(text, color = '#14213d') {
   s.scale.set(2, 0.5, 1); s.position.y = 2.7;
   return s;
 }
+// Chat sa taas ng ulo, parang Roblox
+function chatBubble(id, text) {
+  const body = id === myId ? player : others.get(id)?.body;
+  if (!body) return;
+  dropBubble(body);
+  const c = document.createElement('canvas'), g = c.getContext('2d'), font = 'bold 30px sans-serif';
+  g.font = font;
+  const lines = [''];
+  for (const word of text.split(' ')) {
+    const last = lines.length - 1, joined = lines[last] ? `${lines[last]} ${word}` : word;
+    if (g.measureText(joined).width <= 360) { lines[last] = joined; continue; }
+    if (lines[last]) lines.push('');
+    for (const letter of word) { // mahabang salita: hinahati
+      if (g.measureText(lines.at(-1) + letter).width > 360) lines.push('');
+      lines[lines.length - 1] += letter;
+    }
+  }
+  c.width = Math.ceil(Math.max(...lines.map(l => g.measureText(l).width))) + 44;
+  c.height = lines.length * 36 + 40;
+  g.fillStyle = '#fff';
+  g.beginPath(); g.roundRect?.(0, 0, c.width, c.height - 14, 22); g.roundRect || g.rect(0, 0, c.width, c.height - 14);
+  g.moveTo(c.width / 2 - 12, c.height - 15); g.lineTo(c.width / 2, c.height); g.lineTo(c.width / 2 + 12, c.height - 15); g.fill();
+  g.fillStyle = '#14213d'; g.font = font; g.textAlign = 'center';
+  lines.forEach((line, i) => g.fillText(line, c.width / 2, 42 + i * 36));
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, fog: false }));
+  s.center.set(0.5, 0); s.scale.set(c.width / 140, c.height / 140, 1);
+  s.userData.until = performance.now() + 6000;
+  body.userData.chat = s; body.add(s);
+}
+function dropBubble(body) {
+  const s = body.userData.chat;
+  if (!s) return;
+  body.remove(s); s.material.map.dispose(); s.material.dispose(); body.userData.chat = null;
+}
+// Umaakyat ang chat at emote pag may ping o emote sa ilalim, para walang patong
+function stackBubble(body, a, hasPing) {
+  const up = hasPing ? 0.45 : 0, face = a.bubble?.userData.face;
+  if (a.bubble) a.bubble.position.y = (face ? 3.65 : 3.3) + up;
+  const s = body.userData.chat;
+  if (!s) return;
+  if (performance.now() > s.userData.until) return dropBubble(body);
+  s.position.y = a.bubble ? (face ? 4.45 : 3.6) + up : hasPing ? 3.45 : 3;
+}
 let showNames = true;
 try { showNames = localStorage.getItem('showNames') !== '0'; } catch {}
 function playerTag(name, color) {
@@ -1940,6 +2020,7 @@ function connect() {
     if (m.type === 'mods') {
       farSound = m.far; volumeSent = 0;
       setSwitch(farBtn, farSound);
+      setSwitch(botBtn, m.bot);
       pingOff = !!m.noPing; setSwitch(noPingBtn, pingOff); pingLabel.hidden = pingOff;
       if (pingOff) { showPing(null); for (const o of others.values()) delete o.t.ping; }
       labelPings(); updatePingTags();
@@ -1963,7 +2044,7 @@ function connect() {
       return;
     }
     if (m.type === 'rtc') return onSignal(m.from, m.data);
-    if (m.type === 'chat') return addChat(m.name, m.text, m.color);
+    if (m.type === 'chat') { if (m.id) chatBubble(m.id, m.text); return addChat(m.name, m.text, m.color); }
     if (m.type !== 'state' || !joined) return;
     const seen = new Set();
     for (const p of m.players) {
@@ -1976,7 +2057,7 @@ function connect() {
         continue; }
       seen.add(p.id);
       // The newer player starts the voice connection, so only one side calls
-      if (m.you > p.id && !peers.has(p.id)) callPeer(p.id);
+      if (m.you > p.id && !p.bot && !peers.has(p.id)) callPeer(p.id);
       if (others.has(p.id)) others.get(p.id).t = p; else addOther(p);
     }
     for (const id of peers.keys()) if (!seen.has(id)) dropPeer(id);
@@ -2378,17 +2459,28 @@ linkform.addEventListener('submit', e => {
   send({ type: 'video', action: 'set', url: link.value });
 });
 const linknote = $('linknote');
-// Mga kantang pwedeng piliin sa TV
-for (const [id, title] of [['5Vq1-3PxhpQ','Alice'],['odH09ua1CeE','Bagyo'],['N1jS3qAtkRk','Panaginip'],['8iytVJ3o2eA','The One That Got Away'],['gLIQNpsHnJk','Totoong Tayo'],['c8Ho38yT77o','Porque'],['iEsYi8GhLBI','Titibo-tibo']]) {
-  const b = document.createElement('button');
-  b.type = 'button'; b.textContent = '🎵 ' + title;
-  b.addEventListener('click', () => {
-    b.blur();
-    if (ws?.readyState !== 1) return linknote.textContent = 'Walang koneksyon, subukan ulit.';
-    linknote.textContent = 'Nilalagay...';
-    send({ type: 'video', action: 'set', url: 'https://youtu.be/' + id });
-  });
-  $('songs').append(b);
+// Mga pwedeng piliin sa TV, hati sa tatlong section
+const yt = id => 'https://youtu.be/' + id;
+for (const [heading, icon, list] of [
+  ['✂️ Edits', '🎬', [['Alice', 'https://streamable.com/e/5nc1lr']]],
+  ['🎵 Music (lyrics)', '🎵', [['Alice', yt('5Vq1-3PxhpQ')], ['Back to December', yt('0nUvr_5iRHk')], ['Bagyo', yt('odH09ua1CeE')], ['Panaginip', yt('N1jS3qAtkRk')],
+    ['The One That Got Away', yt('8iytVJ3o2eA')], ['Totoong Tayo', yt('gLIQNpsHnJk')], ['Porque', yt('c8Ho38yT77o')], ['Titibo-tibo', yt('iEsYi8GhLBI')]]],
+  ['📺 Channel', '📺', [['Kapamilya Channel', 'https://www.youtube.com/live/v0Ph3jFcktY']]]
+]) {
+  const title = document.createElement('h4');
+  title.textContent = heading;
+  $('songs').append(title);
+  for (const [name, url] of list) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = `${icon} ${name}`;
+    b.addEventListener('click', () => {
+      b.blur();
+      if (ws?.readyState !== 1) return linknote.textContent = 'Walang koneksyon, subukan ulit.';
+      linknote.textContent = 'Nilalagay...';
+      send({ type: 'video', action: 'set', url });
+    });
+    $('songs').append(b);
+  }
 }
 $('pasteBtn').addEventListener('click', async () => {
   try { link.value = await navigator.clipboard.readText(); linkform.requestSubmit(); }
@@ -2416,11 +2508,19 @@ function update(dt) {
   const reach = doorAuto ? 3.4 : 2.8;
   const close = p => Math.hypot(p.x - 17, p.z + 5) < reach;
   doorAuto = (joined && close(pos)) || [...others.values()].some(o => close(o.body.position));
+  const wasOpen = doorOpen;
   doorOpen = doorForce ?? doorAuto;
-  door.rotation.y += ((doorOpen ? 1.6 : 0) - door.rotation.y) * ease(8, dt);
-  const swung = door.rotation.y > 1.2;
+  // Bumubukas palayo sa pinakamalapit sa pinto: galing labas = papasok, galing loob = palabas
+  if (doorOpen && !wasOpen) {
+    const near = [...(joined ? [pos] : []), ...[...others.values()].map(o => o.body.position)]
+      .sort((a, b) => Math.hypot(a.x - 17, a.z + 5) - Math.hypot(b.x - 17, b.z + 5))[0];
+    doorSwing = near && near.z < -5 ? -1 : 1;
+  }
+  door.rotation.y += ((doorOpen ? 1.6 * doorSwing : 0) - door.rotation.y) * ease(8, dt);
+  const swung = Math.abs(door.rotation.y) > 1.2;
   doorSolid[0] = swung ? 999 : 17;
   leafSolid[0] = swung ? 16.2 : 999;
+  leafSolid[1] = door.rotation.y < 0 ? -4.2 : -5.8;
 
   const ox = pos.x, oy = pos.y, oz = pos.z;
   const down = !resting && (duckHeld || padDuck || !!keys.KeyC);
@@ -2471,7 +2571,7 @@ function update(dt) {
     const h = b.h ?? 1, top = b.mesh.position.y + h / 2;
     if (vy <= 0 && oy >= top - 0.3) { pos.y = top; ground = b; vy = 0; }
     else if (vy > 0 && oy + H <= top - h + 0.3) { pos.y = top - h - H; vy = 0; }
-    else { pos.x = ox; pos.z = oz; } // hit the side of a block
+    else slideAlong(b, ox, oz); // hit the side of a block
   }
   jumpPressed = restartPressed = false;
   const inside = Math.abs(pos.x - 17) < 3.35 && Math.abs(pos.z + 8) < 3;
@@ -2515,6 +2615,9 @@ function update(dt) {
   tuckPose(player, myAnim, dt, airTuck);
   sitPose(player, myAnim, dt, !!seat);
   restPose(player, myAnim, dt, restGoal);
+  holdPlank(player, myAnim, joined && plankOn);
+  if (!joined) dropBubble(player);
+  stackBubble(player, myAnim, false);
   updateDust(dt);
   const todo = joined && !seat ? target() : null;
   act.hidden = !joined || !todo || bench.active;
@@ -2530,11 +2633,13 @@ function update(dt) {
     tuckPose(o.body, o.anim, dt, o.t.tk && !o.t.s);
     sitPose(o.body, o.anim, dt, o.t.s);
     restPose(o.body, o.anim, dt, o.t.rs || 0);
+    holdPlank(o.body, o.anim, !!o.t.pl);
+    stackBubble(o.body, o.anim, !!o.pingTag);
   }
   sent += dt;
   if (sent > 0.06 && ws?.readyState === 1) {
     sent = 0;
-    ws.send(JSON.stringify({ type: 'move', x: pos.x, y: pos.y, z: pos.z, r: player.rotation.y, s: !!seat, c: crouching, pr: myParrot, f: myFast, sl: slideT > 0, tk: airTuck, rs: restGoal, ut: cableOn }));
+    ws.send(JSON.stringify({ type: 'move', x: pos.x, y: pos.y, z: pos.z, r: player.rotation.y, s: !!seat, c: crouching, pr: myParrot, f: myFast, sl: slideT > 0, tk: airTuck, rs: restGoal, ut: cableOn, pl: plankOn }));
   }
 
   const fx = Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = Math.cos(yaw) * Math.cos(pitch);

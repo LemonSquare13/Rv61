@@ -210,6 +210,8 @@
   #dock { flex-direction:row; flex-wrap:wrap; align-content:flex-start; z-index:5; }
   #dock > #songs, #dock > #linkform, #dock > #linknote { width:100%; }
   #dock > #linknote:empty { display:none; }
+  #dock #songs { max-height:min(230px, 38dvh); }
+  #dock #songs h4 { flex:none; margin:4px 0 1px; font:700 13px Fredoka,"Trebuchet MS",sans-serif; color:#ffc93c; counter-reset:song; }
   #dock > #pasteBtn, #dock > #playBtn, #dock > #touchBtn { flex:1 1 auto; width:auto; white-space:nowrap; }
   #dock #songs:not([hidden]) { display:flex; }
   #dock #songs { flex-direction:column; flex:none; gap:3px; min-height:0; max-height:162px; overflow-x:hidden; overflow-y:auto; touch-action:pan-y; counter-reset:song; }

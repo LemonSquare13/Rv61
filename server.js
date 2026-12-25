@@ -75,7 +75,7 @@ function embedLink(text) {
   else if (host === 'youtube.com') id = url.searchParams.get('v') || (['shorts', 'live', 'embed'].includes(parts[0]) ? parts[1] : null);
   return /^[\w-]{11}$/.test(id || '') ? `https://www.youtube.com/embed/${id}` : null;
 }
-const videoMessage = () => JSON.stringify({ type: 'video', ...video, start: elapsed() });
+const videoMessage = () => JSON.stringify({ type: 'video', ...video, start: video.live ? 0 : elapsed() }); // live: laging sa kasalukuyan
 const COLORS = ['#1e88e5', '#e53935', '#43a047', '#8e24aa', '#fb8c00', '#00acc1', '#d81b60', '#fdd835', '#3949ab', '#6d4c41', '#00897b', '#212121'];
 const pickColor = () => {
   const used = c => [...players.values()].filter(p => p.color === c).length;
@@ -90,7 +90,56 @@ const skyMessage = () => JSON.stringify({ type: 'sky', at: skyTime(), frozen: fr
 function setTime(at) { skyStart = Date.now() - at * 1000; if (frozenAt !== null) frozenAt = at; }
 let farSound = false; // true = buo ang music kahit malayo
 let noPing = false; // true = walang ping request, tipid sa bandwidth
-const modsMessage = () => JSON.stringify({ type: 'mods', far: farSound, noPing });
+const modsMessage = () => JSON.stringify({ type: 'mods', far: farSound, noPing, bot: !!bot });
+// Test subject: si BaLiw, player na pinapagalaw ng server
+let bot = null;
+const BOT_SHOP = { x: 9, z: 4.7 }, BOT_ENDS = [{ x: 0, z: 7 }, { x: 9, z: 7 }];
+function addBot() {
+  if ([...players.values()].some(q => q.name.toLowerCase() === 'baliw')) return false;
+  const id = nextId++;
+  bot = { id, name: 'BaLiw', color: pickColor(), x: 5, y: 0, z: 8, r: 0, bot: true };
+  players.set(id, bot);
+  brain = { step: 'shop', wait: 1.5, end: 0, vy: 0 };
+  sendNames(); announce('BaLiw sumali sa laro');
+  return true;
+}
+let brain = null;
+function botSay(text) { sendPlayers(JSON.stringify({ type: 'chat', id: bot.id, name: bot.name, color: bot.color, text })); }
+function botEmote(emote) { sendPlayers(JSON.stringify({ type: 'emote', id: bot.id, emote })); }
+// Lakad papunta sa goal; true pag nakarating. Tinatalon ang isang plank, umiikot pag mas mataas.
+function botMove(goal, speed, dt) {
+  const dx = goal.x - bot.x, dz = goal.z - bot.z, far = Math.hypot(dx, dz), step = speed * dt;
+  if (far <= step) { bot.x = goal.x; bot.z = goal.z; return true; }
+  bot.r = Math.atan2(dx, dz);
+  const x = bot.x + dx / far * step, z = bot.z + dz / far * step;
+  const ahead = [...planks.values()].filter(b => Math.abs(b.x - x) < 0.9 && Math.abs(b.z - z) < 0.9 && b.y - 0.5 < bot.y + 2.2 && b.y + 0.5 > bot.y + 0.05);
+  if (ahead.some(b => b.y + 0.5 > 1.1)) return true; // harang, balik na lang
+  if (ahead.length) { if (bot.y === 0) brain.vy = 8; return false; }
+  bot.x = x; bot.z = z;
+  return false;
+}
+function stepBot(dt) {
+  if (!bot) return;
+  // Kunwaring ping na nagpapalit kada 3 segundo, para makita ang iba't ibang kulay
+  if (noPing) delete bot.ping;
+  else bot.ping = [28, 75, 140, 210, 380, 950][Math.floor(Date.now() / 3000) % 6];
+  // gravity: nakapatong sa plank o sa lupa
+  const floor = Math.max(0, ...[...planks.values()].filter(b => Math.abs(b.x - bot.x) < 0.9 && Math.abs(b.z - bot.z) < 0.9 && b.y + 0.5 <= bot.y + 0.05).map(b => b.y + 0.5));
+  brain.vy -= 22 * dt; bot.y += brain.vy * dt;
+  if (bot.y <= floor) { bot.y = floor; brain.vy = Math.max(0, brain.vy); }
+  bot.f = false;
+  if (brain.wait > 0) { brain.wait -= dt; return; }
+  if (brain.step === 'shop') {
+    if (!botMove(BOT_SHOP, 6, dt)) return;
+    bot.r = Math.PI; botSay('Pabili po ng parrot!'); brain.step = 'buy'; brain.wait = 1.5;
+  } else if (brain.step === 'buy') {
+    bot.pr = true; botEmote('hi'); brain.step = 'run'; brain.wait = 2;
+  } else {
+    bot.f = true;
+    if (!botMove(BOT_ENDS[brain.end], 10.5, dt)) return;
+    bot.f = false; brain.end = 1 - brain.end; brain.wait = 1.2;
+  }
+}
 // Ang pinto at basket ay pareho para sa lahat
 // null = awtomatiko; true/false = pinilit gamit ang E hanggang makaalis ang lahat sa pinto
 let doorForce = null;
@@ -168,6 +217,11 @@ wss.on('connection', ws => {
         if (noPing) for (const q of players.values()) delete q.ping;
         for (const c of wss.clients) if (c.readyState === 1) c.send(modsMessage());
         text = noPing ? 'Naka-off na ang ping 📵' : 'Naka-on na ulit ang ping 📶';
+      } else if (m.key === 'bot') {
+        if (bot) { const old = bot.id; bot = null; leave(old); text = 'Naka-off na ang Test subject 🤖'; }
+        else if (addBot()) text = 'Test subject ON: pumasok si BaLiw 🤖';
+        else return ws.send(JSON.stringify({ type: 'event', text: 'May gumagamit na ng pangalang BaLiw.' }));
+        sendPlayers(modsMessage());
       } else return;
       ws.lastMod = Date.now();
       return sendPlayers(JSON.stringify({ type: 'event', text }));
@@ -209,7 +263,7 @@ wss.on('connection', ws => {
       if (m.action === 'set') {
         const src = embedLink(String(m.url).slice(0, 500));
         if (!src) return reply(false, 'Hindi mabasa ang link. YouTube video o Streamable lang.');
-        Object.assign(video, { src, playing: true });
+        Object.assign(video, { src, playing: true, live: /youtube\.com\/live\//i.test(String(m.url)) });
         position = 0; since = Date.now();
         reply(true, 'Naka-play na!');
       } else {
@@ -256,11 +310,11 @@ wss.on('connection', ws => {
         sendPlayers(skyMessage());
         return sendPlayers(JSON.stringify({ type: 'event', text: `Pinalitan ni Marvin ang oras: ${label}` }));
       }
-      const out = JSON.stringify({ type: 'chat', name: p.name, color: p.color, text });
+      const out = JSON.stringify({ type: 'chat', id, name: p.name, color: p.color, text });
       for (const c of wss.clients) if (c.readyState === 1 && players.has(c.id)) c.send(out);
     }
     if (p && m?.type === 'move' && [m.x, m.y, m.z, m.r].every(Number.isFinite))
-      Object.assign(p, { x: m.x, y: m.y, z: m.z, r: m.r, s: m.s === true, c: m.c === true, pr: m.pr === true, f: m.f === true, sl: m.sl === true, tk: m.tk === true, rs: m.rs === 1 || m.rs === 2 ? m.rs : 0, ut: m.ut === true });
+      Object.assign(p, { x: m.x, y: m.y, z: m.z, r: m.r, s: m.s === true, c: m.c === true, pr: m.pr === true, f: m.f === true, sl: m.sl === true, tk: m.tk === true, rs: m.rs === 1 || m.rs === 2 ? m.rs : 0, ut: m.ut === true, pl: m.pl === true });
   });
   ws.alive = true;
   ws.on('pong', () => ws.alive = true);
@@ -271,6 +325,8 @@ function leave(id) {
   const gone = players.get(id);
   if (!gone) return;
   players.delete(id);
+  // Walang totoong player na natira: alisin din si BaLiw
+  if (bot && players.size === 1 && players.has(bot.id)) { players.delete(bot.id); bot = null; }
   // Kapag umalis ang may dala, maiiwan ang basket kung nasaan siya
   if (basket.holder === id) {
     Object.assign(basket, { holder: null, held: false }, gone.y > -1.5 ? { x: gone.x, y: gone.y, z: gone.z } : BASKET_HOME);
@@ -297,7 +353,10 @@ setInterval(() => {
     c.alive = false; c.ping();
   }
 }, 10000);
+let botTick = Date.now();
 setInterval(() => {
+  const now = Date.now();
+  stepBot(Math.min(0.2, (now - botTick) / 1000)); botTick = now;
   const list = [...players.values()];
   if (doorForce !== null && !list.some(p => distance(p, DOOR) < 3.4)) { doorForce = null; sendPlayers(doorMessage()); }
   for (const c of wss.clients)
