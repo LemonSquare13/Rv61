@@ -55,7 +55,18 @@ const wss = new WebSocketServer({ server, maxPayload: 16384 });
 const players = new Map();
 let nextId = 1;
 // The big screen: everyone sees the same video. Only Streamable and YouTube links are accepted.
-const video = { src: 'https://streamable.com/e/5nc1lr', playing: false };
+const video = { src: 'https://streamable.com/e/5nc1lr', playing: false, title: 'Alice', seek: 0 };
+// Buong pangalan ng YouTube video (kung hindi makuha, mananatili ang pangalan mula sa listahan)
+async function findTitle(src) {
+  if (!src.includes('youtube')) return;
+  try {
+    const res = await fetch(`https://www.youtube.com/oembed?format=json&url=https://youtu.be/${src.split('/').pop()}`, { signal: AbortSignal.timeout(8000) });
+    const { title } = await res.json();
+    if (!title || video.src !== src) return;
+    video.title = String(title).slice(0, 150);
+    sendPlayers(JSON.stringify({ type: 'title', title: video.title }));
+  } catch (error) { console.log('Title:', error.message); }
+}
 // Where the video is, so pause resumes and late joiners catch up (YouTube only)
 let position = 0, since = 0;
 const elapsed = () => Math.floor(position + (video.playing ? (Date.now() - since) / 1000 : 0));
@@ -260,11 +271,18 @@ wss.on('connection', ws => {
       const reply = (ok, text) => ws.send(JSON.stringify({ type: 'linked', ok, text }));
       if (Date.now() - (ws.lastVideo || 0) < 1000) return reply(false, 'Sandali lang, subukan ulit.');
       ws.lastVideo = Date.now();
+      if (m.action === 'seek') {
+        if (video.live || !Number.isFinite(m.at) || m.at < 0 || m.at > 36000) return;
+        position = m.at; since = Date.now(); video.seek++;
+        return sendPlayers(videoMessage());
+      }
       if (m.action === 'set') {
         const src = embedLink(String(m.url).slice(0, 500));
         if (!src) return reply(false, 'Hindi mabasa ang link. YouTube video o Streamable lang.');
         Object.assign(video, { src, playing: true, live: /youtube\.com\/live\//i.test(String(m.url)) });
         position = 0; since = Date.now();
+        video.title = String(m.title ?? '').trim().slice(0, 100) || (src.includes('youtube') ? 'YouTube video' : 'Streamable video');
+        findTitle(src);
         reply(true, 'Naka-play na!');
       } else {
         position = elapsed(); since = Date.now();

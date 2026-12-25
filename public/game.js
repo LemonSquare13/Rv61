@@ -2032,6 +2032,7 @@ function connect() {
     if (m.type === 'event') return toast(m.text);
     if (m.type === 'emote') return joined && playEmote(m.id, m.emote);
     if (m.type === 'video') return setVideo(m);
+    if (m.type === 'title') return showSong(m.title);
     if (m.type === 'sky') return setSky(m.at, m.frozen);
     if (m.type === 'door') return doorForce = m.force;
     if (m.type === 'basket') return basket = m;
@@ -2338,12 +2339,89 @@ function toScreen(x, y, z) {
   point.applyMatrix4(camera.projectionMatrix);
   return [(point.x + 1) / 2 * innerWidth, (1 - point.y) / 2 * innerHeight];
 }
+let videoKey = '', videoSeek = 0, pendingSeek = 0, videoAt = 0, videoLength = 0, videoLive = false, scrubbing = false, asked = 0;
 function setVideo(v) {
   videoOn = v.playing;
-  const src = v.playing ? `${v.src}?autoplay=1&playsinline=1&enablejsapi=1&fs=0${v.start && v.src.includes('youtube') ? `&start=${v.start}` : ''}` : '';
-  if (src === (tv.getAttribute('src') || '')) return;
-  tvMuted = false;
-  if (src) tv.src = src; else tv.removeAttribute('src');
+  const key = v.playing ? v.src : '', jumped = v.seek !== videoSeek;
+  videoSeek = v.seek; videoLive = !!v.live;
+  if (v.src !== tv.dataset.video) { tv.dataset.video = v.src; videoLength = 0; }
+  if (!v.playing || key !== videoKey || jumped) videoAt = v.start;
+  if (key === videoKey) {
+    if (key && jumped) tvCommand('seekTo', 'setCurrentTime', v.start);
+    return;
+  }
+  videoKey = key; tvMuted = false;
+  pendingSeek = key.includes('streamable') ? v.start : 0;
+  if (key) tv.src = `${key}?autoplay=1&playsinline=1&enablejsapi=1&fs=0${v.start && key.includes('youtube') ? `&start=${v.start}` : ''}`;
+  else tv.removeAttribute('src');
+  if (key) showSong(v.title);
+  else if (!songName.textContent) songName.textContent = v.title;
+}
+// Music player sa taas: buo muna ang pangalan, saka lumiliit at disk na lang ang natitira
+const np = $('np'), song = $('song'), songName = $('songName');
+let songTimer = 0;
+function showSong(title) {
+  if (title) songName.textContent = title;
+  clearTimeout(songTimer);
+  np.classList.remove('mini');
+  songTimer = setTimeout(() => np.classList.add('mini'), 6000);
+  if (title) np.animate([{ transform: 'translateY(-80px) scale(.5)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 600, easing: 'cubic-bezier(.3,1.6,.5,1)' });
+}
+// Pindot sa disk o sa Control: bukas/sara ang pause at timeline
+// Sa kanan ng pangalan; pag masikip (patayo ang phone), sa ilalim ng mga button
+function placeSong() {
+  const name = hud.getBoundingClientRect(), right = $('corner').getBoundingClientRect().left;
+  const fits = right - name.right >= 110;
+  np.style.left = `${fits ? name.right + 8 : 12}px`;
+  np.style.top = `${fits ? name.top : 120}px`;
+  np.style.setProperty('--title', `${Math.max(40, Math.min(220, (fits ? right - name.right - 80 : 220)))}px`);
+}
+song.addEventListener('click', () => { song.blur(); showSong(); });
+// Control: pause at timeline
+const controlBtn = $('controlBtn'), ctrl = $('ctrl'), pauseBtn = $('pauseBtn'), seekBar = $('seekBar'), timeText = $('timeText');
+const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+let controlOpen = false;
+controlBtn.addEventListener('click', () => {
+  controlBtn.blur(); controlOpen = !controlOpen;
+  if (controlOpen) setTimeout(() => ctrl.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 80);
+});
+pauseBtn.addEventListener('click', () => { pauseBtn.blur(); toggleVideo(); });
+seekBar.addEventListener('input', () => { scrubbing = true; timeText.textContent = `${clock(seekBar.value)} / ${clock(videoLength)}`; });
+seekBar.addEventListener('change', () => { scrubbing = false; videoAt = Number(seekBar.value); seekBar.blur(); send({ type: 'video', action: 'seek', at: videoAt }); });
+// Ang player ang nagsasabi kung nasaan na at gaano kahaba ang video
+addEventListener('message', e => {
+  if (!videoKey || e.source !== tv.contentWindow) return;
+  let d = e.data;
+  try { if (typeof d === 'string') d = JSON.parse(d); } catch { return; }
+  const at = d?.event === 'timeupdate' ? d.value?.seconds : d?.info?.currentTime;
+  const length = d?.event === 'timeupdate' ? d.value?.duration : d?.info?.duration;
+  if (length > 0) videoLength = length;
+  if (Number.isFinite(at)) {
+    if (pendingSeek) { tvCommand('seekTo', 'setCurrentTime', pendingSeek); pendingSeek = 0; }
+    else videoAt = at;
+  }
+});
+function updateControl() {
+  if (!menuOpen) controlOpen = false; // sa tapat lang ng TV may control
+  np.hidden = !joined || !(videoKey || controlOpen);
+  np.classList.toggle('paused', !videoOn);
+  if (!np.hidden) placeSong();
+  ctrl.hidden = !controlOpen;
+  dock.classList.toggle('controlling', controlOpen);
+  if (videoKey && performance.now() - asked > 1000) {
+    asked = performance.now();
+    const message = videoKey.includes('youtube') ? { event: 'listening' }
+      : { context: 'player.js', version: '0.0.11', method: 'addEventListener', value: 'timeupdate' };
+    tv.contentWindow?.postMessage(JSON.stringify(message), '*');
+  }
+  if (ctrl.hidden) return;
+  pauseBtn.textContent = videoOn ? '⏸' : '▶';
+  pauseBtn.setAttribute('aria-label', videoOn ? 'Pause' : 'Play');
+  seekBar.disabled = videoLive || !videoLength;
+  seekBar.max = videoLength || 1;
+  if (scrubbing) return;
+  seekBar.value = videoAt;
+  timeText.textContent = videoLive ? '🔴 LIVE' : videoLength ? `${clock(videoAt)} / ${clock(videoLength)}` : 'I-play muna';
 }
 // Humihina ang tunog ng TV habang lumalayo: buo hanggang 8 bloke, halos pabulong na sa 30
 const NEAR_SOUND = 8, FAR_SOUND = 30, MIN_VOLUME = 5;
@@ -2404,6 +2482,8 @@ function updateScreen() {
   dock.hidden = !(near && (menuOpen || touching));
   linkform.hidden = playBtn.hidden = $('pasteBtn').hidden = $('linknote').hidden = $('songs').hidden = !menuOpen;
   touchBtn.hidden = !videoOn;
+  controlBtn.hidden = !menuOpen;
+  updateControl();
   playBtn.textContent = videoOn ? '⏸ Itigil' : '▶ I-play';
   if (dock.hidden) link.blur();
   if (!show) return;
@@ -2477,7 +2557,7 @@ for (const [heading, icon, list] of [
       b.blur();
       if (ws?.readyState !== 1) return linknote.textContent = 'Walang koneksyon, subukan ulit.';
       linknote.textContent = 'Nilalagay...';
-      send({ type: 'video', action: 'set', url });
+      send({ type: 'video', action: 'set', url, title: name });
     });
     $('songs').append(b);
   }

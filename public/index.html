@@ -210,6 +210,28 @@
   #dock { flex-direction:row; flex-wrap:wrap; align-content:flex-start; z-index:5; }
   #dock > #songs, #dock > #linkform, #dock > #linknote { width:100%; }
   #dock > #linknote:empty { display:none; }
+  #dock > #controlBtn { flex:1 1 auto; min-height:36px; }
+  #dock > #controlBtn[hidden] { display:none; }
+  #dock > #controlBtn { font:600 14px Fredoka,"Trebuchet MS",sans-serif; color:#14213d; background:#fff; border:0; border-radius:10px; }
+  /* Music disk: sa kanan ng pangalan (ang puwesto ay kinukuwenta sa game.js) */
+  #np { position:fixed; left:12px; top:12px; z-index:4; display:flex; align-items:center; box-sizing:border-box; padding:4px; border:0; border-radius:26px; background:#1b2442ee; color:#fff; font:600 14px Fredoka,"Trebuchet MS",sans-serif; box-shadow:0 4px 0 #0b1026aa; animation:diskIn .6s cubic-bezier(.3,1.6,.5,1); }
+  #np[hidden] { display:none; }
+  body.touchtv #np { pointer-events:auto; }
+  #song { display:flex; align-items:center; min-width:0; padding:0; border:0; background:none; color:inherit; font:inherit; }
+  #disc { flex:none; width:36px; height:36px; border-radius:50%; background:radial-gradient(circle, #fff 0 8%, #ff4d6d 9% 30%, #0000 31%), conic-gradient(#111, #555, #111, #111, #555, #111); animation:spin 2s linear infinite; }
+  #np.paused #disc { animation-play-state:paused; }
+  #songName { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:var(--title, 180px); padding:0 10px; transition:max-width .5s, padding .5s; }
+  #np.mini #songName { max-width:0; padding:0; }
+  /* Pause at timeline: lumalabas sa ilalim ng Control */
+  #dock > #ctrl { position:static; display:flex; align-items:center; gap:8px; box-sizing:border-box; width:100%; padding:6px 8px; border:0; border-radius:12px; background:#0b1026; animation:ctrlIn .35s ease-out; }
+  #dock > #ctrl[hidden] { display:none; }
+  #dock.controlling #songs { max-height:min(110px, 22dvh); }
+  #pauseBtn { flex:none; width:34px; height:34px; padding:0; border:0; border-radius:50%; background:#ffc93c; color:#14213d; font-size:15px; }
+  #seekBar { flex:1; min-width:0; height:28px; margin:0; accent-color:#ffc93c; touch-action:none; }
+  #timeText { flex:none; font-size:11px; color:#fff; }
+  @keyframes diskIn { from { opacity:0; transform:translateY(-80px) scale(.5); } }
+  @keyframes ctrlIn { from { opacity:0; transform:translateY(-14px) scaleY(.4); } }
+  @keyframes spin { to { transform:rotate(360deg); } }
   #dock #songs { max-height:min(230px, 38dvh); }
   #dock #songs h4 { flex:none; margin:4px 0 1px; font:700 13px Fredoka,"Trebuchet MS",sans-serif; color:#ffc93c; counter-reset:song; }
   #dock > #pasteBtn, #dock > #playBtn, #dock > #touchBtn { flex:1 1 auto; width:auto; white-space:nowrap; }
@@ -227,8 +249,13 @@
 <button id="pasteBtn" type="button">📋 I-paste at i-play</button>
 <span id="linknote" role="status"></span>
 <button id="playBtn" type="button">▶ I-play</button>
+<button id="controlBtn" type="button">🎛️ Control</button>
+<div id="ctrl" hidden><button id="pauseBtn" type="button">⏸</button><input id="seekBar" type="range" min="0" max="1" step="1" value="0" aria-label="Timeline"><output id="timeText"></output></div>
 <button id="touchBtn" type="button" hidden>👆 Galawin ang video</button>
 </nav>
+<div id="np" hidden>
+<button id="song" type="button" aria-label="Music player"><span id="disc" aria-hidden="true"></span><span id="songName"></span></button>
+</div>
 <div id="hud"></div>
 <div id="msg" hidden></div>
 <form id="login">
