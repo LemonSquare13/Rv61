@@ -1,5 +1,5 @@
 // ----- Mesa ng UTP cable: balat, color coding (T568B), pantay, RJ45 -----
-import * as THREE from '/three.js';
+import * as THREE from './three.js';
 
 export const BENCH = { x: 7, z: -8, halfW: 1.6, halfD: 1 };
 const TOP = 0.95;          // taas ng ibabaw ng mesa

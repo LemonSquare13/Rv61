@@ -29,6 +29,11 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(302, { Location: THREE_URL, 'Cache-Control': 'public, max-age=86400' });
     return res.end();
   }
+  // May totoong server dito, kaya multiplayer (pinapalitan ang public/mode.js)
+  if (url === '/mode.js') {
+    res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' });
+    return res.end('export const OFFLINE = false;');
+  }
   const files = {
     '/': 'public/index.html',
     '/game.js': 'public/game.js',
@@ -279,17 +284,21 @@ wss.on('connection', ws => {
       if (m.action === 'set') {
         const src = embedLink(String(m.url).slice(0, 500));
         if (!src) return reply(false, 'Hindi mabasa ang link. YouTube video o Streamable lang.');
-        Object.assign(video, { src, playing: true, live: /youtube\.com\/live\//i.test(String(m.url)) });
+        Object.assign(video, { src, playing: true, off: false, live: /youtube\.com\/live\//i.test(String(m.url)) });
         position = 0; since = Date.now();
         video.title = String(m.title ?? '').trim().slice(0, 100) || (src.includes('youtube') ? 'YouTube video' : 'Streamable video');
         findTitle(src);
         reply(true, 'Naka-play na!');
+      } else if (m.action === 'off') { // balik sa dating itsura ang screen
+        position = elapsed(); since = Date.now();
+        Object.assign(video, { playing: false, off: true });
       } else {
         position = elapsed(); since = Date.now();
+        video.off = false;
         video.playing = !video.playing;
       }
       for (const c of wss.clients) if (c.readyState === 1 && players.has(c.id)) c.send(videoMessage());
-      announce(`${p.name} ${video.playing ? 'nag-play ng video' : 'pinatigil ang video'}`, id);
+      announce(`${p.name} ${video.off ? 'pinatay ang TV' : video.playing ? 'nag-play ng video' : 'pinatigil ang video'}`, id);
       return;
     }
     if (p && m?.type === 'finish' && Number.isFinite(m.time) && m.time > 2) {

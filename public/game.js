@@ -1,5 +1,6 @@
-import * as THREE from '/three.js';
-import { BENCH, createBench, makeCableItem, makeCableIcon } from '/cable.js';
+import * as THREE from './three.js';
+import { BENCH, createBench, makeCableItem, makeCableIcon } from './cable.js';
+import { OFFLINE } from './mode.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.shadowMap.enabled = true;
@@ -92,10 +93,66 @@ for (const [w, h, y, color] of [[76, 4, -3, '#8a5c39'], [66, 4, -7, '#8d8f96'], 
 
 // Flat decorations (no collision, so walking is unchanged)
 const flat = (w, d, color, x, z, y = 0.02) => { box(w, 0.04, d, color, x, y, z).castShadow = false; };
-for (let z = -13; z <= 7; z += 1.6)
-  for (const x of [-1.2, 0, 1.2])
-    flat(1.05, 1.45, ['#d9cfb8', '#cfc4aa', '#e2d9c4'][Math.floor(Math.random() * 3)], x, z);
-flat(17, 4, '#b98a58', 0, -14, 0.015);
+// ----- Daanang bato (cobblestone) at sahig na tabla -----
+function pixelMap(w, h, paint) {
+  const t = canvasTexture(w, h, paint);
+  t.magFilter = THREE.NearestFilter; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  return t;
+}
+const cobble = pixelMap(64, 64, g => {
+  g.fillStyle = '#766b59'; g.fillRect(0, 0, 64, 64);
+  const rows = [[20, 14, 17, 13], [15, 21, 12, 16], [18, 16, 18, 12], [13, 19, 15, 17]];
+  rows.forEach((widths, row) => {
+    let x = [0, 9, 4, 13][row];
+    for (const w of widths) {
+      const color = ['#d8ccb2', '#c9bda3', '#e2d8c0', '#bdb29c', '#d3c2a0'][Math.floor(Math.random() * 5)];
+      for (const at of [x, x - 64]) {
+        const y = row * 16 + 1;
+        const stone = (c, dx, dy, sw, sh) => { g.fillStyle = c; g.fillRect(at + dx + 1, y + dy, sw, sh); };
+        stone(color, 1, 0, w - 4, 14); stone(color, 0, 1, w - 2, 12);
+        stone('#f1eadb', 2, 1, w - 6, 1); stone('#998d77', 2, 12, w - 6, 1);
+        for (let i = 0; i < 9; i++) stone('#00000018', 2 + Math.floor(Math.random() * (w - 6)), 3 + Math.floor(Math.random() * 8), 1, 1);
+      }
+      x += w;
+    }
+  });
+});
+function paved(w, d, x, z, base, tileW, tileD, y = 0.025) {
+  const map = base.clone(); map.repeat.set(w / tileW, d / tileD); map.needsUpdate = true;
+  const m = box(w, 0.04, d, '#ffffff', x, y, z);
+  m.material = new THREE.MeshLambertMaterial({ map }); m.castShadow = false;
+}
+paved(3.6, 19, 0, -2.5, cobble, 2, 2);        // pangunahing daan
+paved(16.1, 1.8, 9.85, 0.2, cobble, 2, 2);    // liko papunta sa bahay (lampas sa bangko)
+paved(1.8, 4.3, 17, -2.85, cobble, 2, 2);     // hanggang pinto
+// Mga batong gilid ng daan
+{
+  const edges = [];
+  const line = (x1, z1, x2, z2) => {
+    const n = Math.round(Math.hypot(x2 - x1, z2 - z1) / 0.48);
+    for (let i = 0; i < n; i++) edges.push([x1 + (x2 - x1) * (i + 0.5) / n, z1 + (z2 - z1) * (i + 0.5) / n, x1 === x2]);
+  };
+  line(-1.92, -12, -1.92, 7); line(1.92, -12, 1.92, -0.8); line(1.92, 1.2, 1.92, 7);
+  line(1.92, 1.22, 18.02, 1.22); line(1.92, -0.82, 15.98, -0.82);
+  line(15.98, -4.9, 15.98, -0.82); line(18.02, -4.9, 18.02, 1.22);
+  const curbs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ map: grain }), edges.length);
+  const o = new THREE.Object3D(), tones = ['#a9a296', '#948d82', '#bab3a5'].map(c => new THREE.Color(c));
+  edges.forEach(([x, z, alongZ], i) => {
+    const len = 0.36 + Math.random() * 0.08, tall = 0.09 + Math.random() * 0.05;
+    o.position.set(x, tall / 2, z); o.scale.set(alongZ ? 0.22 : len, tall, alongZ ? len : 0.22); o.updateMatrix();
+    curbs.setMatrixAt(i, o.matrix); curbs.setColorAt(i, tones[i % 3]);
+  });
+  curbs.castShadow = curbs.receiveShadow = true; scene.add(curbs);
+}
+const deckMap = pixelMap(64, 64, g => {
+  for (let row = 0; row < 4; row++) {
+    g.fillStyle = ['#b98a58', '#ad7d4d', '#c29462', '#b28353'][row]; g.fillRect(0, row * 16, 64, 16);
+    g.fillStyle = '#00000022';
+    for (let i = 0; i < 14; i++) g.fillRect(Math.random() * 56 | 0, row * 16 + 2 + (Math.random() * 12 | 0), 4 + (Math.random() * 8 | 0), 1);
+    g.fillStyle = '#5d3d22'; g.fillRect(0, row * 16, 64, 1); g.fillRect((row * 23 + 7) % 64, row * 16, 1, 16);
+  }
+});
+paved(17, 4, 0, -14, deckMap, 4, 2, 0.02);
 
 // Grass tufts and flowers, drawn in one call per kind
 const spot = new THREE.Object3D();
@@ -104,7 +161,7 @@ function scatter(count, w, h, color, lift) {
   for (let i = 0; i < count; i++) {
     let x, z;
     do { x = Math.random() * 76 - 38; z = Math.random() * 76 - 38; }
-    while ((Math.abs(x) < 9 && z > -18 && z < 9) || (x > -23 && x < -3.4 && z > 6 && z < 16.5));
+    while ((x > 8.8 && x < 18.3 && z > -5.2 && z < 1.5) || (Math.abs(x) < 9 && z > -18 && z < 9) || (x > -23 && x < -3.4 && z > 6 && z < 16.5));
     spot.position.set(x, lift, z); spot.rotation.y = Math.random() * 3; spot.updateMatrix();
     m.setMatrixAt(i, spot.matrix);
   }
@@ -118,7 +175,7 @@ function scatter(count, w, h, color, lift) {
   for (let t = 0, n = 0; t < 900; t++) {
     let x, z;
     do { x = Math.random() * 76 - 38; z = Math.random() * 76 - 38; }
-    while ((Math.abs(x) < 9 && z > -18 && z < 9) || (x > -23 && x < -3.4 && z > 6 && z < 16.5));
+    while ((x > 8.8 && x < 18.3 && z > -5.2 && z < 1.5) || (Math.abs(x) < 9 && z > -18 && z < 9) || (x > -23 && x < -3.4 && z > 6 && z < 16.5));
     for (let k = 0; k < 4; k++, n++) {
       const turn = k * Math.PI / 2 + Math.random(), tall = 0.16 + Math.random() * 0.24;
       spot.position.set(x + Math.cos(turn) * 0.09, 0, z + Math.sin(turn) * 0.09);
@@ -369,14 +426,39 @@ function blinkBulbs(t) {
   parolGlow.material.opacity = power * (0.6 + 0.15 * Math.sin(t * 3));
   for (const p of parolParts) p.m.material.color.copy(p.color).multiplyScalar(0.55 + 0.45 * power);
 }
-// Table and two chairs inside
-solid(1.6, 0.9, 1, '#8a5a3b', 17, 0.45, -9.8);
-for (const x of [15, 19]) {
-  solid(0.9, 0.7, 0.9, '#a8713f', x, 0.35, -9.6);
-  box(0.9, 1, 0.15, '#8a5a3b', x, 1.2, -10.05);
+// ----- Kahoy na may hilatsa (V = pahaba sa ibabaw, H = pahiga sa gilid) -----
+const [woodV, woodH] = [true, false].map(upright => {
+  const t = canvasTexture(64, 64, g => {
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < 110; i++) {
+      g.fillStyle = ['#e4d8cc', '#d2c0ae', '#f3ece4'][i % 3];
+      const a = Math.random() * 64 | 0, b = Math.random() * 56 | 0, n = 8 + (Math.random() * 24 | 0);
+      upright ? g.fillRect(a, b, 1, n) : g.fillRect(b, a, n, 1);
+    }
+  });
+  t.magFilter = THREE.NearestFilter;
+  return t;
+});
+function lumber(w, h, d, color, x, y, z, map = woodH) {
+  const m = box(w, h, d, color, x, y, z); m.material.map = map; return m;
 }
-flat(10, 1.8, '#d9cfb8', 7, -3);
-flat(1.8, 3, '#d9cfb8', 17, -3.5);
+// Mesa at dalawang upuan sa loob
+solids.push([17, -9.8, 0.8, 0.5]);
+lumber(1.7, 0.1, 1.1, '#a86c3a', 17, 0.86, -9.8);
+box(0.45, 0.02, 1.12, '#c0453b', 17, 0.92, -9.8);
+for (const k of [-1, 1]) for (const n of [-1, 1]) lumber(0.12, 0.82, 0.12, '#7a4a2b', 17 + k * 0.72, 0.41, -9.8 + n * 0.42, woodV);
+for (const x of [15, 19]) {
+  solids.push([x, -9.6, 0.45, 0.45]);
+  for (const k of [-1, 1]) {
+    lumber(0.11, 0.56, 0.11, '#7a4a2b', x + k * 0.37, 0.28, -9.23, woodV);
+    lumber(0.11, 1.75, 0.11, '#7a4a2b', x + k * 0.37, 0.875, -10.03, woodV);
+    box(0.15, 0.08, 0.15, '#ffc93c', x + k * 0.37, 1.79, -10.03);
+  }
+  lumber(0.9, 0.1, 0.92, '#a86c3a', x, 0.59, -9.6, woodV);
+  box(0.76, 0.08, 0.72, '#d9534f', x, 0.68, -9.54); // kutson
+  lumber(0.66, 0.16, 0.07, '#b9773c', x, 1.12, -10.03);
+  lumber(0.66, 0.24, 0.07, '#b9773c', x, 1.52, -10.03);
+}
 // Pond
 // Swimming pool: moving waves, tiled floor seen through the water, sky reflection
 const waterTime = { value: 0 }, waterNight = { value: 0 };
@@ -443,8 +525,25 @@ for (const z of [7.03, 14.97]) tiles(10, 0.95, 0.06, -17, -0.475, z, 16, 2);
 for (const x of [-21.97, -12.03]) tiles(0.06, 0.95, 8, x, -0.475, 11, 13, 2);
 // Benches and lamp posts along the path
 for (const x of [-4, 4]) {
-  solid(0.8, 0.5, 2.4, '#a8713f', x, 0.45, -2);
-  box(0.2, 0.8, 2.4, '#8a5a3b', x + Math.sign(x) * 0.4, 1.05, -2);
+  const back = Math.sign(x), iron = '#2b343b';
+  solids.push([x, -2, 0.4, 1.2]);
+  // upuang tabla
+  [-0.3, -0.1, 0.1, 0.3].forEach((dx, i) =>
+    lumber(0.175, 0.08, 2.4, i % 2 ? '#b9773c' : '#c8864a', x + dx, 0.66, -2, woodV));
+  // sandalan na may siwang
+  [0.93, 1.15, 1.37].forEach((y, i) =>
+    lumber(0.08, 0.17, 2.4, i % 2 ? '#c8864a' : '#b9773c', x + back * 0.4, y, -2));
+  // bakal na paa, patungan ng braso at gintong dulo
+  for (const z of [-3.12, -0.88]) {
+    box(0.1, 0.62, 0.1, iron, x - back * 0.34, 0.31, z);
+    box(0.1, 1.5, 0.1, iron, x + back * 0.47, 0.75, z);
+    box(0.82, 0.08, 0.09, iron, x + back * 0.05, 0.57, z);
+    box(0.09, 0.36, 0.09, iron, x - back * 0.34, 0.8, z);
+    lumber(0.88, 0.08, 0.16, '#8a5a3b', x + back * 0.03, 1.0, z, woodV);
+    box(0.13, 0.13, 0.18, '#d4a84b', x - back * 0.42, 1.0, z);
+    box(0.15, 0.1, 0.15, '#d4a84b', x + back * 0.47, 1.54, z);
+    box(0.2, 0.06, 0.2, iron, x - back * 0.34, 0.03, z);
+  }
 }
 const glass = [];
 for (const x of [-3, 3]) for (const z of [-10, 5]) {
@@ -1817,7 +1916,18 @@ noPingBtn.setAttribute('role', 'switch'); noPingBtn.setAttribute('aria-checked',
 const pingTagBtn = document.createElement('button');
 pingTagBtn.type = 'button'; pingTagBtn.textContent = '📶 Show ping'; pingTagBtn.className = 'switch';
 pingTagBtn.setAttribute('role', 'switch');
-modMenu.append('Mod Menu', nightBtn, freezeBtn, farBtn, pingTagBtn, noPingBtn, botBtn);
+// Camera: pag naka-on, nakapirmi ang tanaw pero nakakagalaw pa rin ang character (sa sariling screen lang)
+const camBtn = document.createElement('button');
+let camLock = null;
+camBtn.type = 'button'; camBtn.textContent = '📷 Camera'; camBtn.className = 'switch';
+camBtn.setAttribute('role', 'switch');
+const setCamLock = on => {
+  camLock = on ? { pos: camera.position.clone(), quat: camera.quaternion.clone(), yaw, pitch } : null;
+  setSwitch(camBtn, on);
+};
+setSwitch(camBtn, false);
+tap(camBtn, () => { bounce(camBtn, 0); setCamLock(!camLock); });
+modMenu.append('Mod Menu', camBtn, nightBtn, freezeBtn, farBtn, pingTagBtn, noPingBtn, botBtn);
 for (const [button, key] of [[freezeBtn, 'freeze'], [farBtn, 'far'], [noPingBtn, 'noping'], [botBtn, 'bot']])
   tap(button, () => { bounce(button, 0); send({ type: 'mod', key }); });
 document.body.append(modBtn, modMenu);
@@ -2002,8 +2112,11 @@ function addOther(p) {
   scene.add(body);
   others.set(p.id, { body, t: p, anim: newAnim() });
 }
+// Walang Node server (hal. InfinityFree): ang server ay tumatakbo sa loob ng browser
+const makeSocket = OFFLINE ? (await import('./offline.js')).localSocket
+  : () => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
 function connect() {
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+  ws = makeSocket();
   ws.onopen = () => {
     msg.hidden = true;
     if (joined || pending) send({ type: 'join', name: myName || pending });
@@ -2106,6 +2219,7 @@ function enter(name) {
   toast(`Welcome, ${name}!`);
 }
 function backToLobby() {
+  setCamLock(false);
   plankOn = false; seat = null; buildBar.hidden = removeBtn.hidden = true; ghost.visible = false; pickPlank(null); act.hidden = true; hotbar.hidden = true; dropBtn.hidden = true;
   joined = false; haveCable = cableOn = false; myName = ''; pending = ''; myColor = ''; myTag = null;
   player.remove(...player.children.filter(c => c.isSprite));
@@ -2330,7 +2444,7 @@ function playEmote(id, emote) {
 }
 
 // The video is a web player laid over the 3D screen, bent to match the camera angle
-const tv = $('tv'), use = $('use'), playBtn = $('playBtn'), dock = $('dock'), linkform = $('linkform'), link = $('link');
+const tv = $('tv'), use = $('use'), dock = $('dock'), linkform = $('linkform'), link = $('link');
 const point = new THREE.Vector3();
 let menuOpen = false, tvQuad = null;
 function toScreen(x, y, z) {
@@ -2341,8 +2455,8 @@ function toScreen(x, y, z) {
 }
 let videoPaused = false, videoKey = '', videoSeek = 0, pendingSeek = 0, videoAt = 0, videoLength = 0, videoLive = false, scrubbing = false, asked = 0;
 function setVideo(v) {
-  const held = !v.playing && v.src === videoKey; // naka-pause ang naka-load na video
-  videoOn = v.playing || held;
+  const held = !v.off && !v.playing && v.src === videoKey; // naka-pause ang naka-load na video
+  videoOn = !v.off && (v.playing || held);
   const key = videoOn ? v.src : '', jumped = v.seek !== videoSeek, resumed = videoPaused && v.playing;
   videoPaused = held;
   videoSeek = v.seek; videoLive = !!v.live;
@@ -2355,8 +2469,9 @@ function setVideo(v) {
     return;
   }
   videoKey = key; tvMuted = false;
+  watchVideo();
   pendingSeek = key.includes('streamable') ? v.start : 0;
-  if (key) tv.src = `${key}?autoplay=1&playsinline=1&enablejsapi=1&fs=0${v.start && key.includes('youtube') ? `&start=${v.start}` : ''}`;
+  if (key) tv.src = `${key}?autoplay=1&playsinline=1&enablejsapi=1&fs=0${key.includes('youtube') ? `&origin=${encodeURIComponent(location.origin)}` : ''}${v.start && key.includes('youtube') ? `&start=${v.start}` : ''}`;
   else tv.removeAttribute('src');
   if (key) showSong(v.title);
   else if (!songName.textContent) songName.textContent = v.title;
@@ -2415,6 +2530,8 @@ function updateControl() {
   np.classList.toggle('paused', !videoOn || videoPaused);
   if (!np.hidden) placeSong();
   ctrl.hidden = !controlOpen;
+  controlBtn.textContent = controlOpen ? 'v Mga kontrol' : '> Mga kontrol';
+  controlBtn.setAttribute('aria-expanded', controlOpen);
   dock.classList.toggle('controlling', controlOpen);
   if (videoKey && performance.now() - asked > 1000) {
     asked = performance.now();
@@ -2489,12 +2606,12 @@ function updateScreen() {
   if (!near || !videoOn) setTouch(false);
   const touching = document.body.classList.contains('touchtv');
   dock.hidden = !(near && (menuOpen || touching));
-  linkform.hidden = playBtn.hidden = $('pasteBtn').hidden = $('linknote').hidden = $('songs').hidden = !menuOpen;
+  linkform.hidden = $('linknote').hidden = $('songs').hidden = !menuOpen;
+  offBtn.disabled = !videoKey;
   touchBtn.hidden = !videoOn;
   controlBtn.hidden = grip.hidden = !menuOpen;
   placeDock();
   updateControl();
-  playBtn.textContent = videoOn && !videoPaused ? '⏸ Pause' : '▶ I-play';
   if (dock.hidden) link.blur();
   if (!show) return;
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
@@ -2544,7 +2661,6 @@ addEventListener('keydown', e => {
   if (near && (seat || !target())) toggleMenu();
   else { doAct(); keys.KeyE = false; }
 });
-playBtn.addEventListener('click', () => { playBtn.blur(); toggleVideo(); });
 // Pindutin ang TV mismo: kung patay, magpe-play; kung naka-play, magagalaw ang video
 function onTv(x, y) {
   if (!tvQuad) return false;
@@ -2588,6 +2704,7 @@ for (const [heading, icon, list] of [
   for (const [name, url] of list) {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = `${icon} ${name}`;
+    b.dataset.id = url.split('/').pop();
     b.addEventListener('click', () => {
       b.blur();
       if (ws?.readyState !== 1) return linknote.textContent = 'Walang koneksyon, subukan ulit.';
@@ -2597,16 +2714,29 @@ for (const [heading, icon, list] of [
     $('songs').append(b);
   }
 }
-$('pasteBtn').addEventListener('click', async () => {
-  try { link.value = await navigator.clipboard.readText(); linkform.requestSubmit(); }
-  catch { linknote.textContent = 'Pindutin nang matagal ang kahon para mag-paste.'; link.focus(); }
-});
+// ----- Dagdag sa music panel: nakaraan / patayin / susunod -----
+const songButtons = [...$('songs').querySelectorAll('button')];
+const idOf = url => url.split('?')[0].split('/').pop();
+const songIds = songButtons.map(b => b.dataset.id);
+function skipSong(step) {
+  const now = songButtons.findIndex(b => b.classList.contains('on')), n = songButtons.length;
+  songButtons[now < 0 ? 0 : (now + step + n) % n].click();
+}
+const offBtn = $('offBtn');
+for (const [id, run] of [['prevBtn', () => skipSong(-1)], ['nextBtn', () => skipSong(1)], ['offBtn', () => send({ type: 'video', action: 'off' })]])
+  $(id).addEventListener('click', () => { $(id).blur(); run(); });
+function watchVideo() {
+  songButtons.forEach(b => b.classList.remove('on'));
+  if (videoKey) songButtons[songIds.indexOf(idOf(videoKey))]?.classList.add('on');
+}
+document.head.appendChild(document.createElement('style')).textContent = '#dock #songs button.on { background:#ffc93c; }';
 
 connect();
 
 let baseFov;
 function update(dt) {
   const input = readInput(dt);
+  if (camLock) { yaw = camLock.yaw; pitch = camLock.pitch; } // para tugma ang direksyon ng lakad sa nakikita
   if (!joined) input.x = input.z = 0;
   if (!joined) bench.close(false);
   if (bench.active) { input.x = input.z = 0; jumpPressed = restartPressed = duckTap = false; }
@@ -2763,8 +2893,11 @@ function update(dt) {
   baseFov ??= camera.fov;
   const fov = baseFov + 9 * myAnim.slide; // lumalapad ang tanaw para ramdam ang bilis
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
-  player.visible = zoomed > 0;
-  if (zoomed > 0) {
+  player.visible = zoomed > 0 || !!camLock;
+  if (camLock) {
+    camera.position.copy(camLock.pos);
+    camera.quaternion.copy(camLock.quat);
+  } else if (zoomed > 0) {
     camera.position.set(pos.x + fx * dist, pos.y + 1.5 - eye + fy * dist, pos.z + fz * dist);
     camera.lookAt(pos.x, pos.y + 1.5 - eye, pos.z);
   } else {
@@ -2775,7 +2908,7 @@ function update(dt) {
   refreshFriends();
   if (input.x || input.z) watching = null; // walking brings the view back to you
   const friend = others.get(watching);
-  if (friend) {
+  if (friend && !camLock) {
     const f = friend.body.position;
     player.visible = true;
     camera.position.set(f.x + fx * 7, f.y + 1.5 + Math.max(fy, 0.2) * 7, f.z + fz * 7);
@@ -2793,7 +2926,7 @@ function update(dt) {
   if (seat) placePrompt(act, seat[0], 2.9, seat[1]);
   else if (todo) placePrompt(act, ...todo.at);
   if (!use.hidden) {
-    promptText(use, menuOpen ? 'Isara ang TV' : 'TV');
+    promptText(use, menuOpen ? 'Isara ang menu' : 'TV');
     placePrompt(use, 0, SCREEN.y + 0.3, SCREEN.z);
   }
   camera.updateMatrixWorld();

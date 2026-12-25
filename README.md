@@ -1,4 +1,19 @@
 # Blocky Obby
-Run locally: `npm start` (`ws` is already included; players need internet to load three.js), then open http://localhost:3000
+Kailangan ng internet ang players (three.js galing CDN).
 
-Deploy on Render: push these files to a GitHub repo, then in Render choose New > Blueprint and select the repo.
+**Local:** `npm start`, buksan ang http://localhost:3000 (multiplayer sa iisang Wi-Fi).
+
+**Render:** i-push sa GitHub, tapos sa Render: New > Blueprint > piliin ang repo (multiplayer).
+
+**InfinityFree:** i-upload ang LAMAN ng `public/` sa `htdocs/` (single player lang).
+
+Kapag binago ang `server.js`, patakbuhin ang `node build-offline.js` para ma-update ang InfinityFree version.
+
+## Versioning (laging sundin)
+Kasalukuyang bersyon: **v87**
+
+Sa **bawat pagbabago** sa project, gaano man kaliit, bago ibigay ang files:
+1. Dagdagan ng 1 ang bersyon (v87 → v88 → v89 ...). Tuloy-tuloy lang, walang inuulit o nilalaktawan.
+2. Palitan ang `<small id="version">` sa `public/index.html` (makikita sa ☰ menu).
+3. Palitan ang "Kasalukuyang bersyon" sa itaas.
+4. Pangalanan ang zip na `blocky-world-vNN.zip` (parehong numero).

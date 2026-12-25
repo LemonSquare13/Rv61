@@ -106,6 +106,7 @@
   .vol { display:grid; gap:2px; font-size:14px; min-width:190px; }
   .vol span { display:flex; justify-content:space-between; gap:12px; }
   .vol input { width:100%; min-height:32px; margin:0; accent-color:#ffc93c; }
+  #version { text-align:center; opacity:.7; font-size:13px; }
   #menu { max-height:calc(100vh - 80px); overflow-y:auto; }
   #use#use, #act#act { opacity:0; animation:none; } /* pang-pindot lang; ang itsura ay nasa game.js */
   #sprint { display:none; position:fixed; left:56px; bottom:158px; width:56px; height:56px; padding:14px; border:3px solid #fff; border-radius:50%; background:#1b2442cc; color:#fff; touch-action:none; user-select:none; -webkit-user-select:none; }
@@ -242,19 +243,29 @@
   #dock #songs { flex-direction:column; flex:none; gap:3px; min-height:0; max-height:162px; overflow-x:hidden; overflow-y:auto; touch-action:pan-y; counter-reset:song; }
   #dock #songs button { flex:none; min-height:30px; text-align:left; counter-increment:song; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #dock #songs button::before { content:counter(song) ". "; }
+  #dock > #ctrl { position:static; flex-direction:column; align-items:stretch; }
+  #dock #tvRow, #dock #seekRow { position:static; display:flex; align-items:center; gap:6px; padding:0; border:0; background:none; }
+  #dock #ctrl button { min-height:40px; border:0; border-radius:10px; font:700 14px Fredoka,"Trebuchet MS",sans-serif; color:#14213d; background:#fff; }
+  #dock #tvRow button { flex:1; }
+  #dock #ctrl #offBtn { background:#ff5a6a; color:#fff; }
+  #dock #ctrl #offBtn:disabled { opacity:.45; }
+  #dock #seekRow input { flex:1; min-width:0; }
+  #dock > #controlBtn { text-align:left; padding-inline:12px; }
 </style>
 <body class="lobby">
-<iframe id="tv" title="Video sa screen" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-presentation" hidden></iframe>
+<iframe id="tv" referrerpolicy="strict-origin-when-cross-origin" title="Video sa screen" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-presentation" hidden></iframe>
 <button id="use" type="button" hidden>E</button>
 <nav id="dock" hidden>
 <span id="grip">✥ Hilahin para ilipat</span>
 <div id="songs" hidden></div>
-<form id="linkform"><input id="link" maxlength="500" placeholder="Streamable o YouTube link" autocomplete="off"><button>Ilagay</button></form>
-<button id="pasteBtn" type="button">📋 I-paste at i-play</button>
+<form id="linkform"><input id="link" maxlength="500" placeholder="Streamable o YouTube link" autocomplete="off"><button>▶ Play</button></form>
 <span id="linknote" role="status"></span>
-<button id="playBtn" type="button">▶ I-play</button>
-<button id="controlBtn" type="button">🎛️ Control</button>
-<div id="ctrl" hidden><button id="pauseBtn" type="button">⏸</button><input id="seekBar" type="range" min="0" max="1" step="1" value="0" aria-label="Timeline"><output id="timeText"></output></div>
+<button id="controlBtn" type="button" aria-expanded="false">&gt; Mga kontrol</button>
+<div id="ctrl" hidden>
+<div id="tvRow"><button id="prevBtn" type="button" aria-label="Nakaraang kanta">⏮</button><button id="pauseBtn" type="button">⏸</button><button id="nextBtn" type="button" aria-label="Susunod na kanta">⏭</button></div>
+<div id="seekRow"><input id="seekBar" type="range" min="0" max="1" step="1" value="0" aria-label="Timeline"><output id="timeText"></output></div>
+<button id="offBtn" type="button">⏹ I-off ang TV</button>
+</div>
 <button id="touchBtn" type="button" hidden>👆 Galawin ang video</button>
 </nav>
 <div id="np" hidden>
@@ -303,6 +314,8 @@
   <button type="button" id="howto">❓ Paano maglaro</button>
   <label class="vol"><span>🎙️ Voice <output></output></span><input id="voiceVol" type="range" min="0" max="100" step="5"></label>
   <label class="vol"><span>🎵 Music ng TV <output></output></span><input id="musicVol" type="range" min="0" max="100" step="5"></label>
+  <!-- Bersyon: dagdagan ng 1 sa bawat pagbabago (tingnan ang README.md) -->
+  <small id="version">v87</small>
 </section>
 <ul id="toasts" aria-live="polite"></ul>
 <div id="help" hidden>Keyboard: WASD move, Space jump, C yuko (hawakan), Q/E or mouse drag to look, R respawn, scroll or I/O to zoom, 1 Hi, 2 Turo, 3 Sayaw, Shift takbo, E pinto o kunin ang basket, 4 hawak/tago ng basket, G ibaba, 5 plank block (V ilagay, i-click ang plank tapos X para alisin), E sa Cable Table para gumawa ng UTP, 6 hawak/tago ng cable. Chat (Marvin): /morning /day /afternoon /night. Sa phone, isagad ang joystick para tumakbo.<br>(I-tap ito para isara.)<br>
@@ -336,4 +349,4 @@ Controller: left stick move, right stick look, A jump, B yuko, Start respawn, LB
   addEventListener('error', e => fail('The game hit an error: ' + (e.message || 'a file failed to load')), true);
   setTimeout(() => { if (!window.started) fail('The game did not start. Run npm start and open the server address, not the file.'); }, 8000);
 </script>
-<script type="module" src="/game.js"></script>
+<script type="module" src="game.js"></script>
