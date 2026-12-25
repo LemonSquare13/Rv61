@@ -2339,15 +2339,19 @@ function toScreen(x, y, z) {
   point.applyMatrix4(camera.projectionMatrix);
   return [(point.x + 1) / 2 * innerWidth, (1 - point.y) / 2 * innerHeight];
 }
-let videoKey = '', videoSeek = 0, pendingSeek = 0, videoAt = 0, videoLength = 0, videoLive = false, scrubbing = false, asked = 0;
+let videoPaused = false, videoKey = '', videoSeek = 0, pendingSeek = 0, videoAt = 0, videoLength = 0, videoLive = false, scrubbing = false, asked = 0;
 function setVideo(v) {
-  videoOn = v.playing;
-  const key = v.playing ? v.src : '', jumped = v.seek !== videoSeek;
+  const held = !v.playing && v.src === videoKey; // naka-pause ang naka-load na video
+  videoOn = v.playing || held;
+  const key = videoOn ? v.src : '', jumped = v.seek !== videoSeek, resumed = videoPaused && v.playing;
+  videoPaused = held;
   videoSeek = v.seek; videoLive = !!v.live;
   if (v.src !== tv.dataset.video) { tv.dataset.video = v.src; videoLength = 0; }
-  if (!v.playing || key !== videoKey || jumped) videoAt = v.start;
+  if (!key || key !== videoKey || jumped) videoAt = v.start;
   if (key === videoKey) {
     if (key && jumped) tvCommand('seekTo', 'setCurrentTime', v.start);
+    if (key && held) tvCommand('pauseVideo', 'pause');
+    else if (key && resumed) { tvCommand('playVideo', 'play'); showSong(v.title); }
     return;
   }
   videoKey = key; tvMuted = false;
@@ -2376,7 +2380,11 @@ function placeSong() {
   np.style.top = `${fits ? name.top : 120}px`;
   np.style.setProperty('--title', `${Math.max(40, Math.min(220, (fits ? right - name.right - 80 : 220)))}px`);
 }
-song.addEventListener('click', () => { song.blur(); showSong(); });
+song.addEventListener('click', () => {
+  song.blur();
+  if (np.classList.contains('mini')) return showSong();
+  clearTimeout(songTimer); np.classList.add('mini');
+});
 // Control: pause at timeline
 const controlBtn = $('controlBtn'), ctrl = $('ctrl'), pauseBtn = $('pauseBtn'), seekBar = $('seekBar'), timeText = $('timeText');
 const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
@@ -2404,7 +2412,7 @@ addEventListener('message', e => {
 function updateControl() {
   if (!menuOpen) controlOpen = false; // sa tapat lang ng TV may control
   np.hidden = !joined || !(videoKey || controlOpen);
-  np.classList.toggle('paused', !videoOn);
+  np.classList.toggle('paused', !videoOn || videoPaused);
   if (!np.hidden) placeSong();
   ctrl.hidden = !controlOpen;
   dock.classList.toggle('controlling', controlOpen);
@@ -2415,8 +2423,9 @@ function updateControl() {
     tv.contentWindow?.postMessage(JSON.stringify(message), '*');
   }
   if (ctrl.hidden) return;
-  pauseBtn.textContent = videoOn ? '⏸' : '▶';
-  pauseBtn.setAttribute('aria-label', videoOn ? 'Pause' : 'Play');
+  const playing = videoOn && !videoPaused;
+  pauseBtn.textContent = playing ? '⏸' : '▶';
+  pauseBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
   seekBar.disabled = videoLive || !videoLength;
   seekBar.max = videoLength || 1;
   if (scrubbing) return;
@@ -2482,9 +2491,10 @@ function updateScreen() {
   dock.hidden = !(near && (menuOpen || touching));
   linkform.hidden = playBtn.hidden = $('pasteBtn').hidden = $('linknote').hidden = $('songs').hidden = !menuOpen;
   touchBtn.hidden = !videoOn;
-  controlBtn.hidden = !menuOpen;
+  controlBtn.hidden = grip.hidden = !menuOpen;
+  placeDock();
   updateControl();
-  playBtn.textContent = videoOn ? '⏸ Itigil' : '▶ I-play';
+  playBtn.textContent = videoOn && !videoPaused ? '⏸ Pause' : '▶ I-play';
   if (dock.hidden) link.blur();
   if (!show) return;
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
@@ -2495,6 +2505,31 @@ function updateScreen() {
     `${(x3 - x0 + h * x3) / 360},${(y3 - y0 + h * y3) / 360},0,${h / 360},0,0,1,0,${x0},${y0},0,1)`;
 }
 const touchBtn = $('touchBtn');
+// Panel ng TV: hinihila sa hawakan, naaalala ang puwesto sa device
+const grip = $('grip');
+let dockAt = null, drag = null;
+try { const at = JSON.parse(localStorage.getItem('dockAt')); if (Number.isFinite(at?.x) && Number.isFinite(at?.y)) dockAt = at; } catch {}
+function placeDock() {
+  if (!dockAt || dock.hidden) return;
+  const x = THREE.MathUtils.clamp(dockAt.x, 0, Math.max(0, innerWidth - dock.offsetWidth));
+  const y = THREE.MathUtils.clamp(dockAt.y, 0, Math.max(0, innerHeight - 160));
+  Object.assign(dock.style, { left: `${x}px`, top: `${y}px`, right: 'auto', maxHeight: `${innerHeight - y - 8}px` });
+}
+grip.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  const box = dock.getBoundingClientRect();
+  drag = { id: e.pointerId, x: e.clientX - box.left, y: e.clientY - box.top };
+  grip.setPointerCapture(e.pointerId);
+});
+grip.addEventListener('pointermove', e => {
+  if (drag?.id !== e.pointerId) return;
+  dockAt = { x: e.clientX - drag.x, y: e.clientY - drag.y };
+  placeDock();
+});
+for (const type of ['pointerup', 'pointercancel']) grip.addEventListener(type, () => {
+  drag = null;
+  try { if (dockAt) localStorage.setItem('dockAt', JSON.stringify(dockAt)); } catch {}
+});
 function setTouch(on) {
   document.body.classList.toggle('touchtv', on);
   touchBtn.textContent = on ? '✔ Tapos na' : '👆 Galawin ang video';

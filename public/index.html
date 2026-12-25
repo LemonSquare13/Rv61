@@ -223,12 +223,15 @@
   #songName { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:var(--title, 180px); padding:0 10px; transition:max-width .5s, padding .5s; }
   #np.mini #songName { max-width:0; padding:0; }
   /* Pause at timeline: lumalabas sa ilalim ng Control */
-  #dock > #ctrl { position:static; display:flex; align-items:center; gap:8px; box-sizing:border-box; width:100%; padding:6px 8px; border:0; border-radius:12px; background:#0b1026; animation:ctrlIn .35s ease-out; }
+  #dock > #ctrl { display:flex; align-items:center; gap:8px; box-sizing:border-box; width:100%; padding:6px 8px; border:0; border-radius:12px; background:#0b1026; animation:ctrlIn .35s ease-out; }
   #dock > #ctrl[hidden] { display:none; }
   #dock.controlling #songs { max-height:min(110px, 22dvh); }
   #pauseBtn { flex:none; width:34px; height:34px; padding:0; border:0; border-radius:50%; background:#ffc93c; color:#14213d; font-size:15px; }
   #seekBar { flex:1; min-width:0; height:28px; margin:0; accent-color:#ffc93c; touch-action:none; }
   #timeText { flex:none; font-size:11px; color:#fff; }
+  #grip { position:sticky; top:-8px; z-index:2; display:block; box-sizing:border-box; width:100%; flex:none; padding:8px; border-radius:10px; background:#0b1026; color:#ffc93c; font:700 12px Fredoka,"Trebuchet MS",sans-serif; text-align:center; cursor:move; touch-action:none; user-select:none; }
+  /* Laging kita ang pause at timeline kahit i-scroll ang panel */
+  #dock > #ctrl { position:sticky; bottom:-8px; z-index:2; }
   @keyframes diskIn { from { opacity:0; transform:translateY(-80px) scale(.5); } }
   @keyframes ctrlIn { from { opacity:0; transform:translateY(-14px) scaleY(.4); } }
   @keyframes spin { to { transform:rotate(360deg); } }
@@ -244,6 +247,7 @@
 <iframe id="tv" title="Video sa screen" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-presentation" hidden></iframe>
 <button id="use" type="button" hidden>E</button>
 <nav id="dock" hidden>
+<span id="grip">✥ Hilahin para ilipat</span>
 <div id="songs" hidden></div>
 <form id="linkform"><input id="link" maxlength="500" placeholder="Streamable o YouTube link" autocomplete="off"><button>Ilagay</button></form>
 <button id="pasteBtn" type="button">📋 I-paste at i-play</button>
