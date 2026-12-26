@@ -47,6 +47,7 @@ time morning|day|afternoon|night     door open|close     bot on|off (test player
 basket take|drop                     parrot on|off       ui off|on (hide buttons for recording)
 
 ## Friend (second player, Marvin only)
+Friends and the test player are simulated in this browser; everyone can see them.
 friend on <name> | friend off
 friend walk|run <x> <z> | friend face marvin|<place>
 friend hi|dance|point|lol | friend say <text>

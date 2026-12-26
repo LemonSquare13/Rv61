@@ -394,6 +394,7 @@ export function createDirector(api) {
     yield* wait(0.2);
     const before = new Set(api.planks.keys());
     send({ type: 'place', x, y, z });
+    api.swing();
     const find = () => [...api.planks].find(([id, b]) => !before.has(id) && b.mesh.position.x === x && b.mesh.position.z === z && b.mesh.position.y === y);
     if (!(yield* until(find, 1.2))) throw new Error(`Hindi nailagay ang plank sa ${x},${y},${z} (may harang, sobrang taas, o puno na)`);
     mine.add(find()[0]);
@@ -775,6 +776,7 @@ export function createDirector(api) {
   #director { position:fixed; top:8px; right:8px; z-index:8; width:min(380px, calc(100vw - 16px)); max-height:calc(100dvh - 16px); overflow-y:auto; box-sizing:border-box; padding:10px; border-radius:14px; background:#1b2442f2; color:#fff; font:700 14px Fredoka,"Trebuchet MS",sans-serif; display:flex; flex-direction:column; gap:8px; }
   #director[hidden], #aiStop[hidden], #aiTitle[hidden] { display:none; }
   #director > * { flex:none; }
+  #director .head { position:sticky; top:-10px; z-index:1; background:#1b2442; }
   #director p { display:flex; flex-wrap:wrap; gap:6px; margin:0; align-items:center; }
   #director button, #director select { min-height:38px; padding:6px 10px; font:inherit; border:0; border-radius:10px; background:#fff; color:#1b2442; }
   #director p > button:not(.close), #director p > select { flex:1; }
@@ -785,7 +787,14 @@ export function createDirector(api) {
   #aiTitle { position:fixed; left:50%; bottom:18%; translate:-50% 0; z-index:7; margin:0; max-width:90vw; padding:8px 18px; border-radius:12px; background:#0b1026cc; color:#fff; font:700 26px Fredoka,"Trebuchet MS",sans-serif; text-align:center; pointer-events:none; }
   body.cine > :not(canvas, #tv, #aiTitle, #aiStop, #director, script, style) { display:none !important; }
   body.cine #aiStop { opacity:.3; }
-  body.touchtv :is(#director, #aiStop) { pointer-events:auto; }`;
+  body.touchtv :is(#director, #aiStop) { pointer-events:auto; }
+  #director .toggles > * { flex:1; }
+  @media (max-height:500px) {
+    #director { width:min(320px, calc(100vw - 16px)); padding:8px; gap:5px; font-size:13px; }
+    #director .head { top:-8px; }
+    #director button, #director select { min-height:32px; padding:4px 8px; }
+    #director textarea { height:min(84px, 22dvh); font-size:12px; padding:6px; }
+  }`;
   document.head.append(style);
   const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el; };
   const load = (k, fallback) => { try { return localStorage.getItem(k) ?? fallback; } catch { return fallback; } };
@@ -818,8 +827,9 @@ export function createDirector(api) {
     try { await navigator.clipboard.writeText(text); api.toast('Nakopya! I-paste sa AI, tapos isulat ang gusto mong scene.'); }
     catch { box.value = text; log('Hindi makopya nang kusa: kopyahin ang laman ng kahon.'); }
   }
+  const handle = make('span', { style: 'flex:1' });
   const panel = make('section', { id: 'director', hidden: true },
-    make('p', {}, make('span', { textContent: '🎬 AI Director', style: 'flex:1' }), button('✖', () => panel.hidden = true, 'close')),
+    make('p', { className: 'head' }, handle, button('✖', () => panel.hidden = true, 'close')),
     make('p', {}, presets),
     box,
     make('p', {}, button('▶ Takbuhin', () => run(box.value), 'go'), button('⏹ Itigil', () => stop())),
@@ -829,9 +839,9 @@ export function createDirector(api) {
         const p = camera.position, d = camera.getWorldDirection(p.clone());
         addLine(`cam at ${[p.x, p.y, p.z].map(round).join(' ')} look ${[p.x + d.x * 8, p.y + d.y * 8, p.z + d.z * 8].map(round).join(' ')}`);
       })),
-    make('p', {}, button('📋 Kopyahin ang AI guide', copyGuide), button('↶ Alisin ang blocks', () => run('undo'))),
-    toggle('🙈 Itago ang UI habang tumatakbo', hideUi, on => { hideUi = on; save('aiHideUi', on ? '1' : '0'); }),
-    toggle('🎞️ Smooth camera', smooth, on => { smooth = on; save('aiSmooth', on ? '1' : '0'); }),
+    make('p', {}, button('📋 AI guide', copyGuide), button('↶ Alisin blocks', () => run('undo'))),
+    make('p', { className: 'toggles' }, toggle('🙈 Itago UI', hideUi, on => { hideUi = on; save('aiHideUi', on ? '1' : '0'); }),
+    toggle('🎞️ Smooth', smooth, on => { smooth = on; save('aiSmooth', on ? '1' : '0'); })),
     out);
   // para hindi gumalaw ang player habang nagta-type
   for (const type of ['keydown', 'keyup']) panel.addEventListener(type, e => e.stopPropagation());
@@ -840,8 +850,9 @@ export function createDirector(api) {
   addEventListener('keydown', e => { if (e.code === 'Escape' && (busy() || cam)) stop(); });
   const caption = make('p', { id: 'aiTitle', hidden: true });
   document.body.append(panel, stopBtn, caption);
+  api.draggable(panel, 'AI Director', 'directorAt', handle);
   const modButton = make('button', { type: 'button', textContent: '🎬 AI Director', hidden: true });
-  api.tap(modButton, () => { panel.hidden = !panel.hidden; api.closeMod(); });
+  api.tap(modButton, () => { panel.hidden = !panel.hidden; });
   api.modMenu.firstChild.after(modButton);
 
   function cine(on) { document.body.classList.toggle('cine', on); }

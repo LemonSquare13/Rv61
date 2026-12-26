@@ -10,11 +10,12 @@ Kailangan ng internet ang players (three.js galing CDN).
 Kapag binago ang `server.js`, patakbuhin ang `node build-offline.js` para ma-update ang InfinityFree version.
 
 ## AI Director
+Si BaLiw (Test subject) at ang mga `friend on` ay nasa `public/bots.js`: sa browser ni Marvin sila gumagalaw (walang delay sa kanya). Ipinapasa ng server ang posisyon nila para makita ng lahat.
 Pumasok bilang **Marvin** > 🛠️ > 🎬 AI Director. Ang lahat ng utos ay nasa `AI_GUIDE.md`.
 Para sa AI na kumokontrol ng browser: `AI.help()`, `await AI.run('walk tv; emote dance')`, `AI.state()`, `AI.stop()`.
 
 ## Versioning (laging sundin)
-Kasalukuyang bersyon: **v90**
+Kasalukuyang bersyon: **v104**
 
 Sa **bawat pagbabago** sa project, gaano man kaliit, bago ibigay ang files:
 1. Dagdagan ng 1 ang bersyon (v87 → v88 → v89 ...). Tuloy-tuloy lang, walang inuulit o nilalaktawan.

@@ -3,7 +3,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Blocky World v23</title>
+<title>Blocky World v104</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap">
 <style>
   body { margin:0; overflow:hidden; font:700 16px "Trebuchet MS", sans-serif; color:#14213d; }
@@ -251,6 +251,70 @@
   #dock #ctrl #offBtn:disabled { opacity:.45; }
   #dock #seekRow input { flex:1; min-width:0; }
   #dock > #controlBtn { text-align:left; padding-inline:12px; }
+  /* Sariling menu ng Camera */
+  #camMenu { position:fixed; left:240px; top:64px; z-index:4; display:flex; flex-direction:column; gap:6px; max-height:calc(100dvh - 72px); overflow-y:auto; padding:6px; border:0; border-radius:14px; background:#1b2442ee; }
+  #camMenu[hidden], #camShow[hidden] { display:none; }
+  #camMenu button { min-height:40px; min-width:40px; padding:6px 12px; font:700 14px Fredoka,"Trebuchet MS",sans-serif; border:0; border-radius:10px; background:#fff; color:#1b2442; touch-action:none; }
+  #camMenu button[aria-pressed="true"] { background:#22c55e; color:#fff; }
+  body.touchtv :is(#camMenu, #camShow) { pointer-events:auto; }
+  /* Hawakan ng Mod Menu at Camera menu, at ang naka-collapse na setting */
+  .grab { display:block; flex:none; padding:8px 12px; border-radius:10px; background:#0b1026; color:#ffc93c; font:700 13px Fredoka,"Trebuchet MS",sans-serif; text-align:center; white-space:nowrap; cursor:move; touch-action:none; user-select:none; -webkit-user-select:none; }
+  #modMenu .grab { position:sticky; top:-10px; z-index:1; }
+  #camMenu .grab { position:sticky; top:-6px; z-index:1; }
+  #camMenu button { flex:none; }
+  #modMenu .more { display:flex; flex:none; flex-direction:column; gap:6px; }
+  #modMenu .more[hidden] { display:none; }
+  /* Hide UI: tago lahat; ang joystick at taas/baba ay hindi kita pero gumagana pa rin */
+  #camShow { position:fixed; z-index:6; padding:0; border:0; background:transparent; opacity:0; touch-action:none; }
+  /* Animation pag lumalabas ang menu ng Camera at AI Director */
+  @keyframes menuIn { from { opacity:0; scale:.6; translate:0 -16px; } 70% { opacity:1; scale:1.04; translate:0 2px; } }
+  #camMenu, #director { transform-origin:top left; animation:menuIn .3s ease-out; }
+  /* Camera menu: 2 hanay para hindi mahaba */
+  #camMenu { display:grid; grid-template-columns:1fr 1fr; align-content:start; }
+  #camMenu .grab, #camMenu button:first-of-type { grid-column:1 / -1; }
+  /* Mababang screen (naka-landscape na phone): mas maliit ang mga menu */
+  @media (max-height:500px) {
+    #modMenu { padding:8px; gap:5px; font-size:13px; }
+    #modMenu .more { gap:5px; }
+    #modMenu button { min-height:34px; padding:4px 10px; }
+    #camMenu { gap:5px; }
+    #camMenu button { min-height:36px; padding:4px 10px; font-size:13px; }
+  }
+  body.nohud > :not(canvas, #tv, #stick, #jump, #duck, #camShow, #toasts, #turn, script, style) { display:none !important; }
+  body.nohud > :is(#stick, #jump, #duck) { opacity:0 !important; }
+  /* ----- Iisang disenyo: Mod Menu, Camera, AI Director ----- */
+  body :is(#modMenu, #camMenu, #director) { background:#131b34f2; color:#eef1fb; border:1px solid #ffffff24; border-radius:16px; box-shadow:0 12px 32px #0007; padding:8px; gap:6px; font:600 13px/1.2 Fredoka,"Trebuchet MS",sans-serif; scrollbar-width:thin; }
+  /* Hawakan: simpleng pamagat na may dilaw na grip */
+  body :is(#modMenu, #camMenu, #director) .grab { display:flex; align-items:center; gap:8px; min-height:32px; padding:0 4px; border-radius:0; background:#131b34; color:#fff; font:700 14px Fredoka,"Trebuchet MS",sans-serif; text-align:left; }
+  body :is(#modMenu, #camMenu, #director) .grab::before { content:'⠿'; color:#ffc93c; font-size:17px; }
+  body #modMenu .grab { top:-8px; }
+  body #camMenu .grab { top:-8px; }
+  body :is(#modMenu, #camMenu, #director) :is(button, select) { min-height:36px; padding:4px 10px; border:1px solid #ffffff14; border-radius:10px; background:#27325a; color:#fff; font:600 13px Fredoka,"Trebuchet MS",sans-serif; }
+  body :is(#modMenu, #camMenu, #director) :is(button, select):active { background:#3a487a; }
+  body :is(#modMenu, #camMenu, #director) :is(button, select, textarea):focus-visible { outline:2px solid #ffc93c; outline-offset:1px; }
+  body :is(#modMenu, #director) .switch::after { background-color:#56608a; }
+  body :is(#modMenu, #director) .switch[aria-checked="true"]::after { background-color:#22c55e; }
+  /* Mod Menu: 2 hanay ang dagdag na setting para hindi mag-scroll */
+  body #modMenu { min-width:190px; }
+  body #modMenu .more:not([hidden]) { display:grid; grid-template-columns:repeat(2, minmax(150px, 1fr)); gap:6px; }
+  /* Camera */
+  body #camMenu { width:200px; }
+  body #camMenu button[aria-pressed="true"] { background:#22c55e; color:#08240f; }
+  body #camMenu button:last-of-type { background:#4a2440; color:#ff9aa6; }
+  /* AI Director */
+  body #director { width:min(300px, calc(100vw - 16px)); }
+  body #director .head { top:-8px; background:#131b34; flex-wrap:nowrap; }
+  body #director .head .grab { flex:1; }
+  body #director .head .close { min-width:36px; }
+  body #director textarea { height:min(92px, 24dvh); flex:none; border:1px solid #ffffff24; border-radius:10px; background:#0a0f21; color:#d6def5; padding:8px; font:12px/1.5 ui-monospace,monospace; }
+  body #director p { gap:6px; }
+  body #director p > button:not(.close) { flex:1 1 40%; }
+  body #director .go { border-color:transparent; background:#ffc93c; color:#14213d; font-weight:700; }
+  .gfx { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+  .gfx span { grid-column:1/-1; font-size:14px; }
+  .panel .gfx button { text-align:center; padding:6px 4px; }
+  .panel .gfx button[aria-checked="true"] { background:#22c55e; color:#fff; box-shadow:0 4px 0 #15803d; }
+  .gfx small { display:block; font-size:9px; }
 </style>
 <body class="lobby">
 <iframe id="tv" referrerpolicy="strict-origin-when-cross-origin" title="Video sa screen" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-presentation" hidden></iframe>
@@ -274,7 +338,7 @@
 <div id="hud"></div>
 <div id="msg" hidden></div>
 <form id="login">
-  <strong>Blocky World v23</strong><span>Piliin ang pangalan mo</span>
+  <strong>Blocky World v104</strong><span>Piliin ang pangalan mo</span>
   <section id="names"></section>
   <p id="custom"><input id="own" maxlength="16" placeholder="Sariling pangalan" autocomplete="off" enterkeyhint="go"><button id="go">Pasok</button></p>
   <span id="note" role="status">Kumokonekta...</span>
@@ -311,11 +375,16 @@
   <button type="button" id="again">🔄 Respawn</button>
   <button type="button" id="namesBtn" class="switch" role="switch" aria-checked="true">🏷️ Show names</button>
   <button type="button" id="pingBtn" class="switch" role="switch" aria-checked="false">📶 Show ping</button>
+  <div class="gfx" role="radiogroup" aria-label="Graphics"><span>🎨 Graphics</span>
+    <button type="button" role="radio" data-gfx="low" aria-checked="true">Low</button>
+    <button type="button" role="radio" data-gfx="medium" aria-checked="false">Medium</button>
+    <button type="button" disabled>High<small>coming soon</small></button>
+  </div>
   <button type="button" id="howto">❓ Paano maglaro</button>
   <label class="vol"><span>🎙️ Voice <output></output></span><input id="voiceVol" type="range" min="0" max="100" step="5"></label>
   <label class="vol"><span>🎵 Music ng TV <output></output></span><input id="musicVol" type="range" min="0" max="100" step="5"></label>
   <!-- Bersyon: dagdagan ng 1 sa bawat pagbabago (tingnan ang README.md) -->
-  <small id="version">v90</small>
+  <small id="version">v104</small>
 </section>
 <ul id="toasts" aria-live="polite"></ul>
 <div id="help" hidden>Keyboard: WASD move, Space jump, C yuko (hawakan), Q/E or mouse drag to look, R respawn, scroll or I/O to zoom, 1 Hi, 2 Turo, 3 Sayaw, Shift takbo, E pinto o kunin ang basket, 4 hawak/tago ng basket, G ibaba, 5 plank block (V ilagay, i-click ang plank tapos X para alisin), E sa Cable Table para gumawa ng UTP, 6 hawak/tago ng cable. Chat (Marvin): /morning /day /afternoon /night. Sa phone, isagad ang joystick para tumakbo.<br>(I-tap ito para isara.)<br>
