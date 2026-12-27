@@ -1166,7 +1166,7 @@ function drawTv(g, step) {
 let tvStep = 0;
 const idleTexture = canvasTexture(1280, 720, g => { g.scale(2, 2); drawTv(g, 0); });
 setInterval(() => {
-  if (videoOn || document.hidden || !tvQuad) return;
+  if (aiTest || videoOn || document.hidden || !tvQuad) return;
   const xs = tvQuad.map(p => p[0]), ys = tvQuad.map(p => p[1]); // wala sa screen: huwag nang iguhit
   if (Math.max(...xs) < 0 || Math.min(...xs) > innerWidth || Math.max(...ys) < 0 || Math.min(...ys) > innerHeight) return;
   if (++tvStep % 2 && lite) return;
@@ -4035,6 +4035,52 @@ function frozenFrame(dt) {
   actHint.sprite.visible = tvHint.sprite.visible = false;
 }
 
+// ----- AI Test Mode: skeleton (wireframe) na mundo para hindi mag-lag ang AI na nagte-test -----
+// Button sa login, o buksan ang site na may ?ai sa dulo. Itsura lang ang binabago, hindi ang laro.
+let aiTest = false, aiTimer = 0;
+const wires = new Map();
+function wireFor(material) {
+  const color = [material].flat()[0].color, key = color ? color.getHex() : 0xffffff;
+  if (!wires.has(key)) wires.set(key, new THREE.MeshBasicMaterial({ color: new THREE.Color(key).lerp(new THREE.Color('#ffffff'), 0.35), wireframe: true, fog: false }));
+  return wires.get(key);
+}
+function aiSweep() { // inuulit para masakop din ang mga bagong player at gamit
+  const decor = new Set([sky]);
+  for (const c of clouds) c.traverse(o => decor.add(o));
+  scene.traverse(o => {
+    if (o.isInstancedMesh || o.isPoints || decor.has(o)) o.layers.disable(0); // damo, dahon, ilaw, ulap, langit
+    else if (o.isMesh && o !== panelMesh && !o.userData.solid) {
+      o.userData.solid = o.material; o.material = wireFor(o.material);
+    }
+  });
+  renderer.shadowMap.enabled = false;
+  if (renderer.getPixelRatio() !== 0.5) renderer.setPixelRatio(0.5);
+}
+function setAiTest(on) {
+  aiTest = on;
+  clearInterval(aiTimer);
+  document.body.classList.toggle('ai-test', on);
+  scene.background = on ? new THREE.Color('#101828') : null;
+  camera.far = on ? 70 : 200; camera.updateProjectionMatrix();
+  if (on) { aiSweep(); aiTimer = setInterval(aiSweep, 1000); }
+  else {
+    scene.traverse(o => {
+      o.layers.enable(0);
+      if (o.userData.solid) { o.material = o.userData.solid; delete o.userData.solid; }
+    });
+    renderer.shadowMap.enabled = true;
+    applyLite();
+  }
+  const button = document.getElementById('aiBtn');
+  button.textContent = on ? '🤖 AI Test Mode: ON' : '🤖 AI Test Mode (magaan)';
+  button.setAttribute('aria-pressed', String(on));
+  const url = new URL(location.href);
+  if (on) url.searchParams.set('ai', '1'); else url.searchParams.delete('ai');
+  history.replaceState(null, '', url);
+}
+document.getElementById('aiBtn').addEventListener('click', () => setAiTest(!aiTest));
+if (new URLSearchParams(location.search).has('ai')) setAiTest(true);
+
 restart();
 window.started = true;
 { // ihanda ang shader ng gabi habang naglo-load
@@ -4055,7 +4101,7 @@ renderer.setAnimationLoop(now => {
   last = now;
   countFrame(now);
   updateLOD(dt);
-  renderer.shadowMap.needsUpdate = shadowFrame++ % shadowEvery === 0;
+  renderer.shadowMap.needsUpdate = !aiTest && shadowFrame++ % shadowEvery === 0;
   renderer.render(scene, camera);
   stickers.update();
 });

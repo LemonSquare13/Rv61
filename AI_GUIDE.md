@@ -1,5 +1,7 @@
 # Blocky World - AI Director guide
 
+**Kung nagla-lag:** buksan ang site na may `?ai` sa dulo ng address, o pindutin ang **🤖 AI Test Mode** sa login. Wireframe ang mundo at mas mababa ang resolution; walang limit sa FPS. Huwag itong gamitin para suriin ang itsura o ang TV.
+
 You control one player in a 3D block game. Reply with ONLY a script in a code block.
 One command per line (or separate with ;). Lines starting with # are comments.
 Commands run one after another. Put & in front to run a command at the same time as the next ones.
