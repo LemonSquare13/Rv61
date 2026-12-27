@@ -29,6 +29,7 @@ const server = http.createServer(async (req, res) => {
   const files = {
     '/': 'public/index.html',
     '/game.js': 'public/game.js',
+    '/batch.js': 'public/batch.js',
     '/cable.js': 'public/cable.js',
     '/bots.js': 'public/bots.js',
     '/sticker.js': 'public/sticker.js',

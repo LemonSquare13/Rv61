@@ -1,6 +1,7 @@
 import * as THREE from './three.js';
 import { BENCH, createBench, makeCableItem, makeCableIcon } from './cable.js';
 import { OFFLINE } from './mode.js';
+import { bake, mergeGeos } from './batch.js';
 import { createDirector } from './director.js';
 import { createBots } from './bots.js';
 import { createStickers } from './sticker.js';
@@ -487,6 +488,7 @@ function buildHouseHD() {
     wreath.position.set(0.8, 1.78, z * 1.3); doorHD.add(wreath);
     for (const [x, y] of [[-0.09, 0], [0.09, 0], [0, -0.04]]) add(0.12, 0.1, 0.07, '#e5343f', 0.8 + x, 1.5 + y, z * 1.7, doorHD);
   }
+  bake(houseHD, [...houseHD.children]); bake(doorHD, [...doorHD.children]);
 }
 // ----- Christmas lights around the roof -----
 const bulbs = [];
@@ -511,12 +513,7 @@ function bulbLine(x1, y1, z1, x2, y2, z2, always = false) {
     const low = from.clone().lerp(to, (i + 0.5) / n); low.y -= 0.12;
     points.push(low, from.clone().lerp(to, (i + 1) / n));
     const color = new THREE.Color(bulbColors[bulbs.length % bulbColors.length]);
-    const m = new THREE.Mesh(bulbGeo, new THREE.MeshBasicMaterial({ color: color.clone(), fog: false }));
-    m.position.set(low.x, low.y - 0.21, low.z);
-    const cap = new THREE.Mesh(capGeo, capPaint);
-    cap.position.set(low.x, low.y - 0.045, low.z);
-    lightSet.add(m, cap);
-    bulbs.push({ m, color, always, set: lightSet });
+    bulbs.push({ at: new THREE.Vector3(low.x, low.y - 0.21, low.z), color, always, set: lightSet });
   }
   wire(points);
 }
@@ -541,7 +538,20 @@ const bulbHalo = canvasTexture(64, 64, g => {
   r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.3, 'rgba(255,255,255,0.45)'); r.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = r; g.fillRect(0, 0, 64, 64);
 });
-const glowGeo = new THREE.BufferGeometry().setFromPoints(bulbs.map(b => b.m.position));
+// Isang draw call bawat set para sa lahat ng bombilya, at isa para sa lahat ng takip
+const bulbGlass = new THREE.MeshBasicMaterial({ fog: false }), bulbSpot = new THREE.Matrix4(), bulbTint = new THREE.Color();
+const bulbSets = [...new Set(bulbs.map(b => b.set))].map(set => {
+  const own = bulbs.filter(b => b.set === set);
+  const lit = new THREE.InstancedMesh(bulbGeo, bulbGlass, own.length), caps = new THREE.InstancedMesh(capGeo, capPaint, own.length);
+  own.forEach((b, i) => {
+    b.lit = lit; b.i = i;
+    lit.setMatrixAt(i, bulbSpot.makeTranslation(b.at.x, b.at.y, b.at.z)); lit.setColorAt(i, b.color);
+    caps.setMatrixAt(i, bulbSpot.makeTranslation(b.at.x, b.at.y + 0.165, b.at.z));
+  });
+  set.add(lit, caps);
+  return lit;
+});
+const glowGeo = new THREE.BufferGeometry().setFromPoints(bulbs.map(b => b.at));
 glowGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(bulbs.length * 3), 3));
 const glow = new THREE.Points(glowGeo, new THREE.PointsMaterial({ size: 0.9, map: bulbHalo, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
 scene.add(glow);
@@ -584,10 +594,11 @@ function blinkBulbs(t) {
       : mode === 2 ? Math.floor(t * 2.5) % 2 === 0              // sabay-sabay
       : (i * 7 + step) % 5 < 2;                                 // kislap
     const lit = b.set.visible ? (b.always ? 1 : power) * (on ? 1 : 0.15) : 0;
-    b.m.material.color.copy(b.color).multiplyScalar(0.4 + 0.6 * lit); // 0.4 = unlit glass
+    b.lit.setColorAt(b.i, bulbTint.copy(b.color).multiplyScalar(0.4 + 0.6 * lit)); // 0.4 = unlit glass
     colors.setXYZ(i, b.color.r * lit, b.color.g * lit, b.color.b * lit);
   });
   colors.needsUpdate = true;
+  for (const m of bulbSets) m.instanceColor.needsUpdate = true;
   parolGlow.visible = power > 0;
   parolGlow.material.opacity = power * (0.6 + 0.15 * Math.sin(t * 3));
   for (const p of parolParts) p.m.material.color.copy(p.color).multiplyScalar(0.55 + 0.45 * power);
@@ -984,7 +995,7 @@ function lodGroup(x, z, far, roots) {
   const small = [], cores = [], leaves = [];
   for (const root of roots) if (root !== basketModel) root.traverse(o => {
     if (o.isInstancedMesh) { o.userData.full = o.count; leaves.push(o); }
-    else if (o.isSprite || (o.isMesh && radiusOf(o) < 0.6)) small.push(o); // maliliit na detalye
+    else if (o.isSprite || o.userData.lodSmall || (o.isMesh && radiusOf(o) < 0.6)) small.push(o); // maliliit na detalye
     else if (o.isMesh && crowns.includes(o.parent)) cores.push(o); // gitna ng puno: ito na lang ang dahon sa malayo
   });
   return { x, z, far, small: shuffle(small), cores, leaves, low: false, t: 0 }; // t: 0 = buo, 1 = simple
@@ -1059,12 +1070,10 @@ function cloudBox(w, h, d) {
 }
 const puffs = [[14, 1.8, 7, 0, 0, 0], [8, 2.2, 6, -1.5, 1.7, 0.2], [4.5, 1.8, 4.5, -2.2, 3.4, 0], [5.5, 1.7, 5, 3.6, 1.3, -0.4],
   [6, 1.4, 5, 8, 0.1, 0.5], [5, 1.3, 4.5, -8, -0.1, -0.6], [3, 1.2, 3, 11.6, -0.1, 0]].map(([w, h, d, x, y, z]) => [cloudBox(w, h, d), x, y, z]);
+const cloudSpot = new THREE.Matrix4();
+const cloudShapes = [1, -1].map(flip => mergeGeos(puffs.map(([geo, x, y, z]) => ({ geo, matrix: cloudSpot.makeTranslation(x * flip, y, z).clone() }))));
 const clouds = Array.from({ length: 14 }, (_, i) => {
-  const cloud = new THREE.Group(), flip = i % 2 ? -1 : 1;
-  for (const [geo, x, y, z] of puffs) {
-    const puff = new THREE.Mesh(geo, cloudPaint);
-    puff.position.set(x * flip, y, z); cloud.add(puff);
-  }
+  const cloud = new THREE.Mesh(cloudShapes[i % 2], cloudPaint);
   cloud.scale.setScalar(0.7 + (i % 4) * 0.18);
   const angle = i / 14 * Math.PI * 2;
   cloud.position.set(Math.cos(angle) * (65 + Math.random() * 45), 22 + Math.random() * 20, Math.sin(angle) * (65 + Math.random() * 45));
@@ -1079,6 +1088,7 @@ for (const [x, y, z, k] of [[-70, -6, -55, 1.4], [62, 4, -70, 1], [80, -10, 30, 
   box(1, 3, 1, '#8a5a3b', 2, 2.5, -1, isle);
   box(4, 3, 4, '#3f9e45', 2, 5, -1, isle);
   isle.traverse(o => { o.castShadow = o.receiveShadow = false; });
+  bake(isle, [...isle.children]);
   isle.position.set(x, y, z); isle.scale.setScalar(k);
   scene.add(isle);
 }
@@ -1091,6 +1101,21 @@ for (const [w, h, x, y] of [[15.2, 0.3, 0, SCREEN.y + SCREEN.h + 0.45], [15.2, 0
   box(w, h, 0.6, '#ffc93c', x, y, SCREEN.z - 0.25);
 box(0.5, SCREEN.y, 0.5, '#37474f', -5, SCREEN.y / 2, SCREEN.z - 0.25);
 box(0.5, SCREEN.y, 0.5, '#37474f', 5, SCREEN.y / 2, SCREEN.z - 0.25);
+// ----- Pagsamahin ang mga dekorasyong hindi gumagalaw (tingnan ang batch.js) -----
+// Ang mga idadagdag sa scene pagkatapos nito (obby, player, plank...) ay hindi kasama.
+{
+  const keep = new Set([...blocks.map(b => b.mesh), ...lowRoof]); // tinatap na lupa, at bubong na itinatago sa Medium
+  const skip = m => keep.has(m) || houseSkins.some(s => s[0] === m.material);
+  // puno at picnic: hiwalay ang maliliit na detalye para maitago pa rin pag malayo (updateLOD)
+  for (const parts of [...treeSpots.map(t => t[2]), picnicParts]) {
+    const loose = parts.filter(o => o !== basketModel);
+    const done = bake(scene, loose, { skip, small: m => radiusOf(m) < 0.6, skins: treeSkins });
+    parts.splice(0, parts.length, ...parts.filter(o => o === basketModel), ...done);
+  }
+  const lod = new Set([...treeSpots.flatMap(t => t[2]), ...picnicParts]);
+  bake(scene, scene.children.filter(o => !lod.has(o)), { skip, skins: treeSkins });
+}
+
 // Default na picture ng TV: pagbati sa Pasko na may kumukutitap na ilaw at mga sticker
 const tvSnow = Array.from({ length: 90 }, () => [Math.random() * 640, Math.random() * 360, 1 + Math.random() * 2]);
 const tvStickers = [ // emoji, x, y, laki, tagilid
@@ -2600,7 +2625,7 @@ for (const [button, key] of [[freezeBtn, 'freeze'], [farBtn, 'far'], [noPingBtn,
   });
 document.body.append(modBtn, modMenu);
 const bounce = (el, turn) => el.animate([{ scale: 1 }, { scale: 0.8, rotate: `${turn / 2}deg` }, { scale: 1.12 }, { scale: 1, rotate: `${turn}deg` }], { duration: 400, easing: 'ease-out' });
-tap(modBtn, () => { bounce(modBtn, 360); modMenu.hidden = !modMenu.hidden; });
+tap(modBtn, () => { bounce(modBtn, 360); modMenu.hidden = !modMenu.hidden; if (!modMenu.hidden) openPanel(null); });
 tap(nightBtn, () => { bounce(nightBtn, 0); send({ type: 'night' }); cooldown([nightBtn], 1050); });
 function cooldown(buttons, ms) {
   for (const b of buttons) b.disabled = true;
@@ -3353,6 +3378,7 @@ function openPanel(which) {
     const open = panel === which && !panel.classList.contains('open');
     panel.classList.toggle('open', open);
     button.setAttribute('aria-expanded', open);
+    if (open) modMenu.hidden = true; // isa lang: ☰/emote/aksyon o Mod Menu
   }
 }
 // Phones send no "click" for a second finger while the joystick is held, so react to the touch itself

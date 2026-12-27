@@ -1,7 +1,7 @@
 // Offline support: network muna (para laging bago), cache pag walang internet
-const CACHE = 'blocky-v148';
+const CACHE = 'blocky-v150';
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
-const FILES = ['./', './game.js', './cable.js', './bots.js', './sticker.js', './custom.js', './director.js', './offline.js', './mode.js', './three.js', CDN,
+const FILES = ['./', './game.js', './cable.js', './bots.js', './sticker.js', './custom.js', './director.js', './offline.js', './mode.js', './batch.js', './three.js', CDN,
   'https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap'];
 self.addEventListener('install', e => {
   self.skipWaiting();
