@@ -39,7 +39,14 @@ export function createCustomEmotes({ send, tap, toast, modMenu, draggable, stick
   const sounds = new Map(); // player id -> { audio, timer }
   // Web Audio: naka-decode na agad ang sound kaya walang delay pag pinindot
   const ctx = new AudioContext();
-  for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, () => { if (ctx.state !== 'running') ctx.resume(); }, true);
+  // Kailangan ng tap bago payagan ng phone ang sound; tahimik na buffer ang pambukas (lalo sa iPhone)
+  const unlock = () => {
+    if (ctx.state === 'running') return;
+    ctx.resume().catch(() => {});
+    const quiet = ctx.createBufferSource(); quiet.buffer = ctx.createBuffer(1, 1, 22050); quiet.connect(ctx.destination); quiet.start();
+  };
+  for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(type, unlock, true);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) ctx.resume().catch(() => {}); });
   const decode = async data => {
     if (!data) return null;
     const raw = atob(data.slice(data.indexOf(',') + 1));
@@ -191,6 +198,7 @@ export function createCustomEmotes({ send, tap, toast, modMenu, draggable, stick
   return {
     remove,
     stop,
+    names: () => [...list].map(([cid, e]) => [cid, e.item.name]),
     async set(item) { // bago o binagong emote: awtomatikong nasa emotan
       let e = list.get(item.cid);
       if (!e) {
@@ -202,7 +210,7 @@ export function createCustomEmotes({ send, tap, toast, modMenu, draggable, stick
         tap(button, () => send({ type: 'emote', emote: `c:${item.cid}` })); // hindi gumagalaw ang picture
       }
       e.item = item;
-      if (e.snd !== item.snd) { e.snd = item.snd; e.buffer = null; decode(item.snd).then(buffer => {
+      if (e.snd !== item.snd) { e.snd = item.snd; e.buffer = null; e.ready = decode(item.snd).then(buffer => {
         if (e.snd !== item.snd) return;
         e.buffer = buffer; e.skip = buffer ? silentLead(buffer) : 0;
       }); }
@@ -219,20 +227,25 @@ export function createCustomEmotes({ send, tap, toast, modMenu, draggable, stick
       stickers.play(id, item.img, item.ms, item.ve ? { from: item.vs, to: item.ve, times: e.times } : null);
       const from = item.se ? item.ss / 1000 : e.skip || 0, length = item.se ? (item.se - item.ss) / 1000 : undefined;
       if (!item.snd) return;
-      let end;
-      if (e.buffer) {
-        const source = ctx.createBufferSource();
-        source.buffer = e.buffer; source.connect(ctx.destination);
-        if (ctx.state !== 'running') ctx.resume();
-        source.start(0, from, length);
-        end = () => source.stop();
-      } else { // kung hindi ma-decode ng browser
-        const audio = new Audio(item.snd);
-        audio.currentTime = from;
-        audio.play().catch(() => {});
-        end = () => audio.pause();
-      }
-      sounds.set(id, { end, timer: setTimeout(() => stop(id), Math.min(item.ms, length ? length * 1000 : item.ms)) });
+      const playing = { end: () => {} };
+      sounds.set(id, playing);
+      playing.timer = setTimeout(() => stop(id), Math.min(item.ms, length ? length * 1000 : item.ms));
+      e.ready.then(async () => { // hintayin munang ma-decode at magising ang audio
+        if (ctx.state !== 'running') await Promise.race([ctx.resume().catch(() => {}), new Promise(ok => setTimeout(ok, 300))]);
+        if (sounds.get(id) !== playing) return;
+        if (ctx.state !== 'running') toast('I-tap ang screen para marinig ang sound ng emote');
+        if (e.buffer) {
+          const source = ctx.createBufferSource();
+          source.buffer = e.buffer; source.connect(ctx.destination);
+          source.start(0, from, length);
+          playing.end = () => source.stop();
+        } else { // kung hindi ma-decode ng browser
+          const audio = new Audio(item.snd);
+          audio.currentTime = from;
+          audio.play().catch(() => toast('Na-block ng phone ang sound. I-tap ang screen.'));
+          playing.end = () => audio.pause();
+        }
+      });
     },
   };
 }

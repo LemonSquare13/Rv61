@@ -125,15 +125,90 @@ function sendPlayers(out) {
   for (const c of wss.clients) if (c.readyState === 1 && players.has(c.id)) c.send(out);
 }
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+// Test bot na si TaNga: nasa server kaya kita ng lahat; si Marvin ang kumokontrol sa Mod Menu
+const TANGA_ID = -1000;
+// body = totoong lagay niya; ang nakikita ng players ay kopyang nahuhuli ayon sa ping
+let body = null, tangaLead = null, tangaJump = 0, tangaWander = true, tangaPing = 0, tangaGoal = null, tangaWait = 0, tangaSent = 0, tangaPinged = 0, tangaMs = 60;
+const tangaEmote = emote => setTimeout(() => body && sendPlayers(JSON.stringify({ type: 'emote', id: TANGA_ID, emote })), tangaMs);
+function tangaCommand(boss, m) {
+  const say = text => { for (const c of wss.clients) if (c.id === boss && c.readyState === 1) c.send(JSON.stringify({ type: 'event', text })); };
+  const front = () => { const p = players.get(boss), a = p.r || 0; return { x: (p.x || 0) + Math.sin(a) * 2, y: p.y || 0, z: (p.z || 0) + Math.cos(a) * 2, r: a + Math.PI }; };
+  if (m.do === 'toggle') {
+    const was = players.has(TANGA_ID);
+    tangaLead = tangaGoal = null; tangaJump = 0;
+    if (was) { players.delete(TANGA_ID); body = null; }
+    else if ([...players.values()].some(q => q.name.toLowerCase() === 'tanga')) return say('May gumagamit na ng pangalang TaNga');
+    else {
+      body = { id: TANGA_ID, name: 'TaNga', color: pickColor(), bot: true, s: false, c: false, rs: 0, ...front() };
+      players.set(TANGA_ID, { ...body });
+    }
+    sendNames();
+    return say(was ? 'Umalis si TaNga' : 'Sumali si TaNga');
+  }
+  if (!body) return say('I-on muna si TaNga');
+  if (m.do === 'signal') {
+    const c = [...wss.clients].find(x => x.id === boss), all = c?.rtts || [], ok = all.filter(v => v !== null);
+    if (!ok.length) return say('Wala pang sukat. Subukan ulit pagkalipas ng ilang segundo.');
+    return say(`Signal: ${c.rtt} ms (average ${Math.round(ok.reduce((a, b) => a + b) / ok.length)}, pinakamababa ${Math.min(...ok)}, pinakamataas ${Math.max(...ok)}), ${all.length - ok.length} sa ${all.length} ang na-late o nawala`);
+  }
+  if (m.do === 'come') { tangaLead = tangaGoal = null; tangaWait = Date.now() + 5000; Object.assign(body, front(), { rs: 0, c: false }); }
+  else if (m.do === 'follow') { tangaLead = tangaLead ? null : boss; body.rs = 0; say(tangaLead ? 'Susunod si TaNga' : 'Huminto si TaNga'); }
+  else if (m.do === 'wander') { tangaWander = !tangaWander; tangaGoal = null; say(tangaWander ? 'Kusang gagala si TaNga' : 'Steady lang si TaNga'); }
+  else if (m.do === 'ping' && [0, 300, 1000].includes(m.v)) { tangaPing = m.v; tangaPinged = 0; say(m.v ? `Kunwaring lag ni TaNga: ${m.v} ms` : 'Wala nang kunwaring lag'); }
+  else if (m.do === 'jump') { body.rs = 0; tangaJump ||= Date.now(); }
+  else if (m.do === 'crouch') { body.rs = 0; body.c = !body.c; }
+  else if (m.do === 'rest' && [0, 1, 2].includes(m.v)) { tangaLead = tangaGoal = null; body.c = false; body.rs = m.v; }
+  else if (m.do === 'emote' && (['hi', 'point', 'dance', 'lol'].includes(m.v) || (/^c:\d+$/.test(m.v) && customs.has(Number(m.v.slice(2)))))) {
+    tangaWait = Date.now() + 4000; tangaGoal = null; tangaEmote(m.v);
+  }
+}
+function tangaStep() {
+  if (!body) return;
+  if (![...players.values()].some(q => !q.bot)) { players.delete(TANGA_ID); body = null; return; }
+  const now = Date.now(), lead = players.get(tangaLead);
+  const walk = (x, z, near, step) => {
+    const dx = x - body.x, dz = z - body.z, d = Math.hypot(dx, dz);
+    if (d <= near) return true;
+    const go = Math.min(d - near, step); body.x += dx / d * go; body.z += dz / d * go; body.r = Math.atan2(dx, dz);
+  };
+  if (lead) { walk(lead.x, lead.z, 2, 0.33); body.y = lead.y || 0; }
+  else if (tangaWander && !body.rs && now > tangaWait) {
+    if (!tangaGoal) { tangaGoal = [Math.random() * 14 - 7, Math.random() * 9 - 2]; body.y = 0; }
+    if (walk(...tangaGoal, 0.2, 0.22)) { // nakarating: tumigil sandali, minsan may ginagawa
+      tangaGoal = null; tangaWait = now + 1000 + Math.random() * 3000;
+      const pick = Math.random();
+      if (pick < 0.3) tangaEmote(['hi', 'point', 'dance', 'lol'][Math.floor(Math.random() * 4)]);
+      else if (pick < 0.45) tangaJump = now;
+    }
+  }
+  if (tangaJump) {
+    const k = (now - tangaJump) / 600;
+    body.y = k < 1 ? 4.8 * k * (1 - k) : 0;
+    if (k >= 1) tangaJump = 0;
+  }
+  if (now - tangaPinged > 2000) { tangaPinged = now; tangaMs = (tangaPing || 50) + Math.floor(Math.random() * (tangaPing ? tangaPing / 5 : 60)); }
+  if (now - tangaSent >= (tangaPing || 0)) { tangaSent = now; players.set(TANGA_ID, { ...body, ...(noPing ? {} : { ping: tangaMs }) }); }
+}
+
 wss.on('connection', ws => {
   const id = ws.id = nextId++;
   ws.on('error', () => {});
   ws.send(modsMessage()); // para alam agad kung naka-off ang ping
+  let second = 0, count = 0;
   ws.on('message', data => {
+    // flood guard: hanggang 120 mensahe kada segundo (si Marvin exempted dahil sa bots)
+    const now = Math.floor(Date.now() / 1000);
+    if (now !== second) { second = now; count = 0; }
+    if (++count > 120 && players.get(id)?.name.toLowerCase() !== 'marvin') return;
     if (data.length > 16384 && players.get(id)?.name.toLowerCase() !== 'marvin') return;
     let m;
-    try { m = JSON.parse(data); } catch { return; }
+    // tanggalin ang toString/valueOf: kung wala ito, isang pekeng mensahe lang ang magpapabagsak sa server
+    try { m = JSON.parse(data, (k, v) => k === 'toString' || k === 'valueOf' ? undefined : v); } catch { return; }
     if (m?.type === 'ping' && !noPing && Number.isFinite(m.t)) return ws.send(JSON.stringify({ type: 'pong', t: m.t }));
+    if (m?.type === 'probe') {
+      if (ws.probe && m.t === ws.probe) { ws.probe = 0; ws.rtt = Date.now() - m.t; ws.rtts = [...(ws.rtts || []), ws.rtt].slice(-10); }
+      return;
+    }
     if (m?.type === 'join' && !players.has(id)) {
       const name = String(m.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 16);
       if (!name) return;
@@ -297,6 +372,7 @@ wss.on('connection', ws => {
     // Ping ng bawat player, kasama sa state para makita ng iba
     if (p && m?.type === 'myping' && !noPing && Number.isFinite(m.ms)) return void (p.ping = Math.min(9999, Math.max(0, Math.round(m.ms))));
     if (p && m?.type === 'leave') return leave(id);
+    if (p && m?.type === 'tanga' && p.name.toLowerCase() === 'marvin') return tangaCommand(id, m);
     if (p && m?.type === 'emote' && (['hi', 'point', 'dance', 'lol', 'sticker'].includes(m.emote) || (/^c:\d+$/.test(m.emote) && customs.has(Number(m.emote.slice(2)))))) {
       if (m.emote === 'sticker' && !sticker) return;
       if (Date.now() - (ws.lastEmote || 0) < 1000) return;
@@ -369,12 +445,21 @@ setInterval(() => {
   }
 }, 10000);
 setInterval(() => {
+  if (!body || noPing) return;
+  for (const c of wss.clients) {
+    if (c.readyState !== 1 || !players.has(c.id)) continue;
+    if (c.probe) c.rtts = [...(c.rtts || []), null].slice(-10); // walang sagot sa loob ng 2 segundo
+    c.send(JSON.stringify({ type: 'probe', t: c.probe = Date.now() }));
+  }
+}, 2000);
+setInterval(() => {
+  tangaStep();
   const list = [...players.values()];
   if (doorForce !== null && !list.some(p => distance(p, DOOR) < 3.4)) { doorForce = null; sendPlayers(doorMessage()); }
   const round = (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v, now = Date.now();
   for (const c of wss.clients) {
     if (c.readyState !== 1) continue;
-    const out = JSON.stringify({ type: 'state', you: c.id, players: list.filter(q => q.owner !== c.id) }, round);
+    const out = JSON.stringify({ type: 'state', you: c.id, players: list.filter(q => q.owner !== c.id).map(q => q.id === TANGA_ID && !noPing ? { ...q, ping: c.rtt } : q) }, round);
     // magpadala lang pag may nagbago; kada 1 segundo kahit wala
     if (out === c.lastState && now - c.sentAt < 1000) continue;
     c.lastState = out; c.sentAt = now; c.send(out);

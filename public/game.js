@@ -6,7 +6,15 @@ import { createBots } from './bots.js';
 import { createStickers } from './sticker.js';
 import { createCustomEmotes } from './custom.js';
 
-const renderer = new THREE.WebGLRenderer({ antialias: (() => { try { return localStorage.getItem('graphics') === 'medium'; } catch { return false; } })(), alpha: true });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: (() => { try { return localStorage.getItem('graphics') === 'medium'; } catch { return false; } })(), alpha: true });
+} catch (error) {
+  document.body.innerHTML = '<div style="position:fixed;inset:0;display:grid;place-content:center;gap:16px;padding:24px;text-align:center;background:#222;color:#fff;font:18px sans-serif"><p>Hindi mabuksan ang 3D (WebGL) sa browser na ito.<br>Subukan ang Chrome o Safari, o isara ang ibang tab.</p><button onclick="location.reload()" style="padding:12px;font:inherit">Subukan ulit</button></div>';
+  throw error;
+}
+renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); const m = document.getElementById('msg'); m.textContent = 'Naputol ang graphics. Sandali lang, o i-refresh ang page.'; m.hidden = false; });
+renderer.domElement.addEventListener('webglcontextrestored', () => { document.getElementById('msg').hidden = true; });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false; // ina-update kada ilang frame lang (tingnan ang render loop)
@@ -2602,6 +2610,25 @@ function cooldown(buttons, ms) {
 const stickers = createStickers({ camera, view, scene, bodyOf: id => joined ? (id === myId ? player : others.get(id)?.body) : null,
   ignore: () => [sky, player, ...[...others.values()].map(o => o.body)] }); // hindi ito tumatakip
 const customs = createCustomEmotes({ send: m => send(m), tap: (...a) => tap(...a), toast: t => toast(t), modMenu, draggable, stickers });
+// Mga pindutan para kay TaNga (test bot sa server)
+{
+  const pane = panes.debug;
+  const add = (parent, text, action) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text });
+    parent.append(b); tap(b, action); return b;
+  };
+  const box = Object.assign(document.createElement('div'), { hidden: true });
+  box.style.cssText = 'display:none;margin:0;padding:0;border:0;background:none;position:static;grid-column:1 / -1;grid-template-columns:1fr 1fr;gap:6px';
+  const cmd = (act, v) => () => send({ type: 'tanga', do: act, v });
+  add(pane, '🤖 TaNga (test bot)', () => {
+    box.hidden = !box.hidden; box.style.display = box.hidden ? 'none' : 'grid';
+    box.replaceChildren();
+    for (const [text, act, v] of [['➕ Sali / Alis', 'toggle'], ['📍 Lapit dito', 'come'], ['🚶 Sunod / Hinto', 'follow'], ['🎲 Kusang gala', 'wander'], ['📡 Test signal ko', 'signal'], ['🐢 Walang lag', 'ping', 0], ['🐢 Lag 300', 'ping', 300], ['🐢 Lag 1000', 'ping', 1000], ['⬆️ Talon', 'jump'], ['🦆 Yuko', 'crouch'],
+      ['🌿 Upo', 'rest', 1], ['😌 Higa', 'rest', 2], ['🧍 Tayo', 'rest', 0], ['👋 Hi', 'emote', 'hi'], ['👉 Turo', 'emote', 'point'], ['💃 Sayaw', 'emote', 'dance'], ['😂 LOL', 'emote', 'lol']]) add(box, text, cmd(act, v));
+    for (const [cid, name] of customs.names()) add(box, `🕺 ${name}`, cmd('emote', `c:${cid}`));
+  });
+  pane.append(box);
+}
 // ----- Multiplayer -----
 const others = new Map();
 shopSign();
@@ -2649,7 +2676,7 @@ function labelPings() {
 function updatePingTags() {
   const on = pingTags && !pingOff && myName.toLowerCase() === 'marvin';
   for (const o of others.values()) {
-    const ms = on ? o.t.ping : undefined;
+    const ms = on || (o.t.id === -1000 && !pingOff) ? o.t.ping : undefined; // laging kita ang kay TaNga
     if (ms === o.pingShown) continue;
     if (o.pingTag) { o.body.remove(o.pingTag); o.pingTag.material.map.dispose(); o.pingTag.material.dispose(); o.pingTag = null; }
     o.pingShown = ms;
@@ -2998,6 +3025,7 @@ function connect() {
     }
     if (m.type === 'names') return markTaken(m.names);
     if (m.type === 'sticker') return; // lumang sticker slot, wala na
+    if (m.type === 'probe') return send({ type: 'probe', t: m.t });
     if (m.type === 'custom') return customs.set(m.item);
     if (m.type === 'customdel') return customs.remove(m.cid);
     if (m.type === 'joined') return enter(m.name);
