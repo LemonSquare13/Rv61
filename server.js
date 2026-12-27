@@ -162,7 +162,7 @@ function friendMessage(owner, m) {
     sendNames(); announce(`${name} sumali sa laro`, owner);
   }
   if (pal.owner !== owner) return;
-  Object.assign(pal, { x: s.x, y: Number.isFinite(s.y) ? s.y : 0, z: s.z, r: s.r, s: s.s === true, f: s.f === true, pr: s.pr === true, rs: s.rs === 1 || s.rs === 2 ? s.rs : 0 });
+  Object.assign(pal, { x: s.x, y: Number.isFinite(s.y) ? s.y : 0, z: s.z, r: s.r, s: s.s === true, f: s.f === true, pr: s.pr === true, rs: [1, 2, 3].includes(s.rs) ? s.rs : 0 });
   if (!noPing && Number.isFinite(s.ping)) pal.ping = s.ping; else delete pal.ping;
   if (['hi', 'point', 'dance', 'lol'].includes(m.emote)) sendOthers(owner, JSON.stringify({ type: 'emote', id: pal.id, emote: m.emote }));
   if (typeof m.say === 'string') sendOthers(owner, JSON.stringify({ type: 'chat', id: pal.id, name: pal.name, color: pal.color, text: m.say.slice(0, 100) }));
@@ -389,7 +389,7 @@ wss.on('connection', ws => {
       for (const c of wss.clients) if (c.readyState === 1 && players.has(c.id)) c.send(out);
     }
     if (p && m?.type === 'move' && [m.x, m.y, m.z, m.r].every(Number.isFinite))
-      Object.assign(p, { x: m.x, y: m.y, z: m.z, r: m.r, s: m.s === true, c: m.c === true, pr: m.pr === true, f: m.f === true, sl: m.sl === true, tk: m.tk === true, rs: m.rs === 1 || m.rs === 2 ? m.rs : 0, ut: m.ut === true, pl: m.pl === true });
+      Object.assign(p, { x: m.x, y: m.y, z: m.z, r: m.r, s: m.s === true, c: m.c === true, pr: m.pr === true, f: m.f === true, sl: m.sl === true, tk: m.tk === true, rs: [1, 2, 3].includes(m.rs) ? m.rs : 0, ut: m.ut === true, pl: m.pl === true });
   });
   ws.alive = true;
   ws.on('pong', () => ws.alive = true);

@@ -1,5 +1,5 @@
 // Offline support: network muna (para laging bago), cache pag walang internet
-const CACHE = 'blocky-v130';
+const CACHE = 'blocky-v137';
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
 const FILES = ['./', './game.js', './cable.js', './bots.js', './sticker.js', './custom.js', './director.js', './offline.js', './mode.js', './three.js', './tv.jpg', CDN,
   'https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap'];

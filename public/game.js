@@ -3,7 +3,7 @@ import { BENCH, createBench, makeCableItem, makeCableIcon } from './cable.js';
 import { OFFLINE } from './mode.js';
 import { createDirector } from './director.js';
 import { createBots } from './bots.js';
-import { createStickers, MAX_BYTES } from './sticker.js';
+import { createStickers } from './sticker.js';
 import { createCustomEmotes } from './custom.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -39,6 +39,7 @@ THREE.ShaderChunk.map_pars_fragment += '\nuniform float farLow;';
 THREE.ShaderChunk.map_fragment = THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
   'texture2D( map, vMapUv, farLow * 3.0 * smoothstep( 10.0, 28.0, 1.0 / gl_FragCoord.w ) )');
 THREE.Material.prototype.onBeforeCompile = shader => { shader.uniforms.farLow = farLow; };
+THREE.SpriteMaterial.prototype.onBeforeCompile = () => {}; // pangalan, chat, at glow: laging malinaw
 
 // Sharp-edged canvas textures give everything the pixel-block look
 function canvasTexture(w, h, paint) {
@@ -169,6 +170,7 @@ const deckMap = pixelMap(64, 64, g => {
 paved(17, 4, 0, -14, deckMap, 4, 2, 0.02);
 
 // Grass tufts and flowers, drawn in one call per kind
+const plants = []; // tinatago pag Low grass
 const spot = new THREE.Object3D();
 function scatter(count, w, h, color, lift) {
   const m = new THREE.InstancedMesh(new THREE.BoxGeometry(w, h, w), new THREE.MeshLambertMaterial({ color }), count);
@@ -181,6 +183,7 @@ function scatter(count, w, h, color, lift) {
   }
   m.receiveShadow = true;
   scene.add(m);
+  plants.push(m);
 }
 // Tufts: each is a few thin blades of different heights and greens, leaning outward
 {
@@ -202,6 +205,7 @@ function scatter(count, w, h, color, lift) {
   spot.rotation.set(0, 0, 0); spot.scale.set(1, 1, 1);
   blades.receiveShadow = true;
   scene.add(blades);
+  plants.push(blades);
 }
 for (const color of ['#ffffff', '#ffd23f', '#ff6b8b', '#9d7bff']) scatter(45, 0.24, 0.2, color, 0.26);
 
@@ -1615,12 +1619,48 @@ function makeElbows(body) { // nakabaluktot na braso: kamay sa likod ng ulo. Obj
   body.add(holder);
   return holder;
 }
+// Relapse (3): nakaupo, nakataas ang tuhod, yakap ang mga ito, at nakayuko. May sariling binti at braso dahil walang tuhod ang karaniwan
+function makeSlump(body) {
+  const holder = new THREE.Object3D(); holder.name = 'slump';
+  const bar = (from, to, thick, part) => {
+    const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), m = new THREE.Mesh(elbowGeo), dir = b.clone().sub(a);
+    m.position.copy(a).add(b).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(Z, dir.clone().normalize());
+    m.scale.set(thick, thick, dir.length() + 0.1);
+    m.castShadow = true; m.userData.part = part;
+    holder.add(m);
+  };
+  for (const k of [1, -1]) { // k = 1 ang braso 0 at binti 1
+    const leg = k > 0 ? 1 : 0, arm = k > 0 ? 0 : 1;
+    bar([k * 0.23, 0.2, 0], [k * 0.23, 0.72, 0.55], 0.36, ['leg', leg, 0]);
+    bar([k * 0.23, 0.72, 0.55], [k * 0.23, 0.14, 0.82], 0.33, ['leg', leg, 0]);
+    bar([k * 0.23, 0.09, 0.78], [k * 0.23, 0.09, 1.08], 0.2, ['leg', leg, 1]);
+    bar([k * 0.6, 1, 0.26], [k * 0.58, 0.62, 0.55], 0.3, ['arm', arm, 1]); // manggas
+    bar([k * 0.58, 0.62, 0.55], [k * 0.08, 0.56, 0.97], 0.26, ['arm', arm, 0]); // bisig
+  }
+  body.add(holder);
+  return holder;
+}
 function restPose(body, a, dt, goal) {
+  const sad = goal === 3;
+  if (sad) goal = 1; // parehong taas ng upo
   a.rest += THREE.MathUtils.clamp(goal - a.rest, -dt / 0.3, dt / 0.3);
   const limbsOf = body.children.filter(c => c.isGroup), arms = limbsOf.slice(2, 4);
   let elbows = body.getObjectByName('elbows');
   const behind = a.rest > 1.8;
-  arms.forEach(arm => arm.visible = !behind);
+  a.slump = THREE.MathUtils.clamp(a.slump + (sad ? dt : -dt) / 0.3, 0, 1);
+  const curled = a.slump > 0.5;
+  arms.forEach(arm => arm.visible = !behind && !curled);
+  limbsOf.slice(0, 2).forEach(leg => leg.visible = !curled);
+  let slump = body.getObjectByName('slump');
+  if (curled) slump ??= makeSlump(body);
+  if (slump) {
+    slump.visible = curled;
+    if (curled) for (const m of slump.children) { // kapareho ng kulay ng damit, balat, pantalon, at sapatos
+      const [type, i, piece] = m.userData.part;
+      m.material = limbsOf[type === 'leg' ? i : 2 + i].children[piece].material;
+    }
+  }
   if (behind) elbows ??= makeElbows(body);
   if (elbows) {
     elbows.visible = behind;
@@ -1643,8 +1683,21 @@ function restPose(body, a, dt, goal) {
   poseUpper(body, mix(0.5, 0.45, v) - breathe, mix(0, -Math.PI / 2, v) + bend * 0.6, u, [mix(-0.52, 1.3, v), mix(-0.52, 1.3, v)]);
   arms.forEach((arm, i) => arm.rotation.z = mix(arm.rotation.z, (i ? 1 : -1) * mix(-0.06, 0.7, v), u));
   body.rotation.x *= 1 - u;
+  if (a.slump > 0) { // sandal paharap, tapos yuko ang ulo na may mahinang hikbi
+    const s = S(a.slump, 0, 1), HIP = 0.72, NECK = 1.6, drop = 0.5, lean = 0.35;
+    poseUpper(body, drop, lean, s, [0, 0]);
+    const bow = lean + 0.75 + Math.sin(a.time * 2.2) * 0.035;
+    const neckY = HIP - drop + (NECK - HIP) * Math.cos(lean), neckZ = (NECK - HIP) * Math.sin(lean);
+    for (const c of body.children) {
+      if (!c.isMesh || c.userData.y < 1.7) continue; // ulo, mukha, at buhok lang
+      const up = c.userData.y - NECK, out = c.userData.z;
+      c.position.y = mix(c.position.y, neckY + up * Math.cos(bow) - out * Math.sin(bow), s);
+      c.position.z = mix(c.position.z, neckZ + up * Math.sin(bow) + out * Math.cos(bow), s);
+      c.rotation.x = mix(c.rotation.x, bow, s);
+    }
+  }
 }
-const newAnim = () => ({ rest: 0, tuck: 0, sit: 0, puff: 0, slide: 0, time: 0, phase: 0, run: 0, air: 0, emoteT: 0, lift: 0, w: 0, point: 0, duck: 0, emote: '', bubble: null });
+const newAnim = () => ({ slump: 0, rest: 0, tuck: 0, sit: 0, puff: 0, slide: 0, time: 0, phase: 0, run: 0, air: 0, emoteT: 0, lift: 0, w: 0, point: 0, duck: 0, emote: '', bubble: null });
 const myAnim = newAnim();
 const shirt = player.children[0];
 player.rotation.order = 'YXZ';
@@ -2210,6 +2263,8 @@ function skyBody(glow, layers) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, fog: false }));
     m.position.z = 0.3 + i * 0.3; add(m, 1); meshes.push(m);
   });
+  for (const p of parts) p.material.onBeforeCompile = () => {}; // araw at buwan: laging malinaw
+  g.traverse(o => o.userData.sharp = true);
   sky.add(g);
   return { g, parts, meshes };
 }
@@ -2301,7 +2356,7 @@ const noPingBtn = document.createElement('button');
 noPingBtn.type = 'button'; noPingBtn.textContent = '📵 Turn off ping'; noPingBtn.className = 'switch';
 noPingBtn.setAttribute('role', 'switch'); noPingBtn.setAttribute('aria-checked', 'false');
 const pingTagBtn = document.createElement('button');
-pingTagBtn.type = 'button'; pingTagBtn.textContent = '📶 Show ping'; pingTagBtn.className = 'switch';
+pingTagBtn.type = 'button'; pingTagBtn.textContent = '📶 Ping above names'; pingTagBtn.className = 'switch';
 pingTagBtn.setAttribute('role', 'switch');
 // Camera: pag naka-on, nakapirmi ang tanaw at may sariling menu (sa sariling screen lang lahat)
 // Specter = lumilipad ang camera, Freeze = nakahinto ang lahat, Hide UI = tago ang mga button
@@ -2425,7 +2480,7 @@ function draggable(menu, title, key, bar) { // bar = sariling hawakan (kung mero
     if (!at) return fit();
     const x = THREE.MathUtils.clamp(at.x, 0, Math.max(0, innerWidth - menu.offsetWidth));
     const y = THREE.MathUtils.clamp(at.y, 0, Math.max(0, innerHeight - Math.min(menu.offsetHeight, 160)));
-    Object.assign(menu.style, { left: `${x}px`, top: `${y}px`, right: 'auto', ...(menu.id !== 'director' && { width: 'max-content' }), maxWidth: 'calc(100vw - 16px)', maxHeight: `${innerHeight - y - 8}px` });
+    Object.assign(menu.style, { left: `${x}px`, top: `${y}px`, right: 'auto', ...(!['director', 'modMenu'].includes(menu.id) && { width: 'max-content' }), maxWidth: 'calc(100vw - 16px)', maxHeight: `${innerHeight - y - 8}px` });
     fit();
   };
   bar.addEventListener('pointerdown', e => {
@@ -2476,78 +2531,45 @@ function draggable(menu, title, key, bar) { // bar = sariling hawakan (kung mero
   }).observe(menu);
   addEventListener('resize', place);
 }
-// Always day pababa: naka-collapse hanggang pindutin
-const moreBtn = document.createElement('button'), moreBox = document.createElement('span');
-moreBtn.type = 'button'; moreBox.className = 'more';
-const setMore = open => {
-  moreBox.hidden = !open;
-  moreBtn.textContent = `${open ? '▾' : '▸'} Iba pang setting`;
-  moreBtn.setAttribute('aria-expanded', String(open));
+// Debug: TV off = itim lang ang screen dito sa device, tuloy ang tunog
+const debugSwitch = (label, on) => {
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.className = 'switch';
+  b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(on));
+  return b;
 };
-setMore(false);
-tap(moreBtn, () => setMore(moreBox.hidden));
-moreBox.append(freezeBtn, farBtn, pingTagBtn, noPingBtn, botBtn);
-// Frustum culling (pang-test, first person lang): On = hindi dino-draw ang wala sa paningin (default ng three.js)
-const cullBtn = document.createElement('button'), cullInfo = document.createElement('div');
-cullBtn.type = 'button'; cullBtn.textContent = '✂️ Frustum culling'; cullBtn.className = 'switch';
-cullBtn.setAttribute('role', 'switch'); cullBtn.setAttribute('aria-checked', 'true');
-cullInfo.style.cssText = 'position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 56px);translate:-50% 0;z-index:5;padding:4px 10px;border-radius:8px;background:#0009;color:#fff;font-size:12px;white-space:nowrap;pointer-events:none';
-cullInfo.hidden = true; document.body.append(cullInfo);
-let culling = true, cullOff = false, cullAt = 0;
-tap(cullBtn, () => { bounce(cullBtn, 0); culling = !culling; setSwitch(cullBtn, culling); cullAt = 0; });
-function updateCulling(now, first) {
-  const off = first && !culling;
-  if (off !== cullOff || (off && now >= cullAt)) { // inuulit habang off, para sa mga bagong object
-    cullOff = off; cullAt = now + 500;
-    scene.traverse(o => {
-      o.userData.culled ??= o.frustumCulled;
-      o.frustumCulled = off ? false : o.userData.culled;
-    });
-  }
+let tvDark = false;
+const tvDarkBtn = debugSwitch('📺 TV off', tvDark);
+// Low grass (walang tufts at bulaklak) sa Low at Medium graphics
+for (const m of plants) m.visible = false;
+grass.anisotropy = 1;
+grass.needsUpdate = true;
+tap(tvDarkBtn, () => { tvDark = !tvDark; setSwitch(tvDarkBtn, tvDark); });
+// ----- Mod Menu: ulo (hawakan, isara, tabs) at isang pahina bawat tab -----
+const modHead = document.createElement('div'), modTitle = document.createElement('span'), modClose = document.createElement('button'), modTabs = document.createElement('div');
+modHead.className = 'modhead'; modTabs.className = 'tabs';
+modClose.type = 'button'; modClose.className = 'close'; modClose.textContent = '✕'; modClose.setAttribute('aria-label', 'Isara ang Mod Menu');
+modHead.append(modTitle, modClose, modTabs);
+modMenu.append(modHead);
+const panes = {};
+for (const [key, label, buttons] of [
+  ['tools', 'Tools', [camBtn]],
+  ['world', 'World', [nightBtn, freezeBtn, farBtn, pingTagBtn, noPingBtn]],
+  ['debug', 'Debug', [tvDarkBtn, botBtn]],
+]) {
+  const tab = document.createElement('button'), pane = panes[key] = document.createElement('div');
+  tab.type = 'button'; tab.textContent = label; tab.dataset.for = key;
+  pane.className = 'pane'; pane.dataset.modPane = key; pane.append(...buttons);
+  modTabs.append(tab); modMenu.append(pane);
+  tap(tab, () => showTab(key));
 }
-function showCulling(first) {
-  cullInfo.hidden = !first || modBtn.hidden || document.body.classList.contains('nohud');
-  if (!cullInfo.hidden) cullInfo.textContent = `Culling ${culling ? 'ON' : 'OFF'} · ${renderer.info.render.calls} draws · ${Math.round(renderer.info.render.triangles / 1000)}k tris`;
+function showTab(key) {
+  for (const [k, pane] of Object.entries(panes)) pane.hidden = k !== key;
+  for (const tab of modTabs.children) tab.setAttribute('aria-pressed', String(tab.dataset.for === key));
 }
-// Video sticker: si Marvin ang nag-a-upload, lahat ang makakagamit sa Emote
-const stickerBtn = document.createElement('button'), stickerOff = document.createElement('button'), stickerFile = document.createElement('input');
-stickerBtn.type = stickerOff.type = 'button';
-stickerBtn.textContent = '🖼️ Upload sticker (.webp)'; stickerOff.textContent = '🗑️ Tanggalin ang sticker'; stickerOff.hidden = true;
-stickerFile.type = 'file'; stickerFile.accept = 'image/webp,.webp'; stickerFile.hidden = true;
-// "click" at hindi tap(): ayaw bumukas ng file picker sa phone pag pointerdown
-stickerBtn.addEventListener('click', () => stickerFile.click());
-stickerFile.addEventListener('change', () => {
-  const file = stickerFile.files[0];
-  stickerFile.value = '';
-  if (!file) return;
-  if (file.size > MAX_BYTES) return toast(`Masyadong malaki (${Math.round(file.size / 1024)} KB). Hanggang 1024 KB lang.`);
-  const reader = new FileReader();
-  reader.onload = () => {
-    const data = `data:image/webp;base64,${reader.result.slice(reader.result.indexOf(',') + 1)}`;
-    if (!data.includes(',UklGR')) return toast('Hindi WebP ang file na iyan.');
-    saveSticker(data);
-    send({ type: 'sticker', data });
-  };
-  reader.readAsDataURL(file);
-});
-tap(stickerOff, () => { bounce(stickerOff, 0); saveSticker(''); send({ type: 'sticker', data: '' }); });
-// Kopya sa device ni Marvin: ibabalik kung nabura ng server (hal. nag-restart ang Render)
-function saveSticker(data) { try { localStorage.setItem('myStickerCopy', data); } catch {} }
-function setSticker(data) {
-  const slot = document.querySelector('[data-emote="sticker"]'), img = slot.firstElementChild;
-  stickers.set(data);
-  slot.classList.toggle('blank', !data);
-  slot.setAttribute('aria-label', data ? 'Sticker' : 'Sticker (wala pa)');
-  if (data) img.src = data; else img.removeAttribute('src');
-  img.hidden = !data; stickerOff.hidden = !data;
-  if (!data && myName.toLowerCase() === 'marvin') {
-    let copy = '';
-    try { copy = localStorage.getItem('myStickerCopy') || ''; } catch {}
-    if (copy) send({ type: 'sticker', data: copy });
-  }
-}
-modMenu.append(camBtn, nightBtn, cullBtn, moreBtn, moreBox); // wala na sa menu ang upload/tanggal ng sticker
-draggable(modMenu, 'Mod Menu', 'modMenuAt');
+showTab('tools');
+camBtn.classList.add('opens');
+tap(modClose, () => modMenu.hidden = true);
+draggable(modMenu, 'Mod Menu', 'modMenuAt', modTitle);
 draggable(camMenu, 'Camera', 'camMenuAt');
 for (const [button, key] of [[freezeBtn, 'freeze'], [farBtn, 'far'], [noPingBtn, 'noping'], [botBtn, 'bot']])
   tap(button, () => { bounce(button, 0); send({ type: 'mod', key }); });
@@ -2556,7 +2578,8 @@ const bounce = (el, turn) => el.animate([{ scale: 1 }, { scale: 0.8, rotate: `${
 tap(modBtn, () => { bounce(modBtn, 360); modMenu.hidden = !modMenu.hidden; });
 tap(nightBtn, () => { bounce(nightBtn, 0); send({ type: 'night' }); });
 
-const stickers = createStickers({ camera, view, bodyOf: id => joined ? (id === myId ? player : others.get(id)?.body) : null });
+const stickers = createStickers({ camera, view, scene, bodyOf: id => joined ? (id === myId ? player : others.get(id)?.body) : null,
+  ignore: () => [sky, player, ...[...others.values()].map(o => o.body)] }); // hindi ito tumatakip
 const customs = createCustomEmotes({ send: m => send(m), tap: (...a) => tap(...a), toast: t => toast(t), modMenu, draggable, stickers });
 // ----- Multiplayer -----
 const others = new Map();
@@ -2679,12 +2702,13 @@ function stackBubble(body, a, hasPing) {
   if (performance.now() > s.userData.until) return dropBubble(body);
   s.position.y = a.bubble ? (face ? 4.45 : 3.6) + up : hasPing ? 3.45 : 3;
 }
-// Low-res sa malayo: naka-off sa simula; binabawasan din ang anisotropic filtering (mabigat sa phone)
-let farTex = false;
-try { farTex = localStorage.getItem('farTex') === '1'; } catch {}
+// Low-res sa malayo at Bawas-lag: naka-on sa Low graphics, naka-off sa Medium (tingnan ang applyGraphics)
+// Binabawasan din ng low-res ang anisotropic filtering (mabigat sa phone)
+let farTex = false, lite = false;
 function applyFarTex() {
   farLow.value = farTex ? 1 : 0;
   scene.traverse(o => {
+    if (o.userData.sharp || o.isSprite) return;
     for (const m of [o.material].flat()) {
       const t = m?.map;
       if (!t) continue;
@@ -2718,7 +2742,9 @@ function applyGraphics() {
   sunBody.meshes[1].material.map = med ? sunFaceHD : sunFace;
   moonBody.meshes[0].material.map = med ? moonFaceHD : moonFace;
   paintSky();
-  applyFarTex(); // para sa mga bagong HD texture
+  lite = farTex = !med;
+  applyLite();
+  applyFarTex(); // pagkatapos ng HD texture
   for (const b of gfxButtons) b.setAttribute('aria-checked', String(b.dataset.gfx === graphics));
 }
 for (const b of gfxButtons) b.addEventListener('click', () => {
@@ -2728,11 +2754,8 @@ for (const b of gfxButtons) b.addEventListener('click', () => {
 });
 applyGraphics();
 
-// Bawas-lag: naka-off sa simula; naaalala ang pinili sa device
-let lite = false;
-try { lite = localStorage.getItem('lite') === '1'; } catch {}
+// Bawas-lag: mas mababang resolution at anino, simpleng puno sa malayo
 function applyLite() {
-  setSwitch($('liteBtn'), lite);
   document.body.classList.toggle('lite', lite);
   renderer.setPixelRatio(lite ? Math.min(devicePixelRatio, 1) : Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.5 : 2));
   shadowEvery = lite ? 3 : 2; shadowFrame = 0;
@@ -2742,19 +2765,6 @@ function applyLite() {
     sun.shadow.map?.dispose(); sun.shadow.map = null;
   }
 }
-applyLite();
-$('liteBtn').addEventListener('click', () => {
-  lite = !lite;
-  try { localStorage.setItem('lite', lite ? '1' : '0'); } catch {}
-  applyLite();
-});
-
-setSwitch($('farTexBtn'), farTex);
-$('farTexBtn').addEventListener('click', () => {
-  farTex = !farTex;
-  try { localStorage.setItem('farTex', farTex ? '1' : '0'); } catch {}
-  setSwitch($('farTexBtn'), farTex); applyFarTex();
-});
 
 let showNames = true;
 try { showNames = localStorage.getItem('showNames') !== '0'; } catch {}
@@ -2965,7 +2975,7 @@ function connect() {
       return;
     }
     if (m.type === 'names') return markTaken(m.names);
-    if (m.type === 'sticker') return setSticker(m.data);
+    if (m.type === 'sticker') return; // lumang sticker slot, wala na
     if (m.type === 'custom') return customs.set(m.item);
     if (m.type === 'customdel') return customs.remove(m.cid);
     if (m.type === 'joined') return enter(m.name);
@@ -3348,11 +3358,12 @@ function playEmote(id, emote) {
   const mine = id === myId, o = others.get(id);
   if (!mine && !o) return;
   const body = mine ? player : o.body, a = mine ? myAnim : o.anim;
+  if (emote === 'sticker') return;
   customs.stop(id);
-  if (emote === 'sticker' || emote.startsWith('c:')) { // walang galaw ng katawan, sticker lang sa taas
+  if (emote.startsWith('c:')) { // walang galaw ng katawan, animation lang sa taas
     if (a.bubble) { body.remove(a.bubble); a.bubble = null; }
     a.emoteT = 0;
-    return emote === 'sticker' ? stickers.play(id) : customs.play(id, Number(emote.slice(2)));
+    return customs.play(id, Number(emote.slice(2)));
   }
   stickers.stop(id);
   if (a.bubble) body.remove(a.bubble);
@@ -3514,6 +3525,7 @@ function updateVolume() {
   if (quiet) { tvMuted = true; tvCommand('mute', 'mute'); }
   else if (tvMuted) { tvMuted = false; tvCommand('unMute', 'unmute'); }
 }
+const darkMaterial = new THREE.MeshBasicMaterial({ color: '#05070d' });
 function updateScreen() {
   updateVolume();
   near = joined && Math.abs(pos.x) < 7 && pos.z > SCREEN.z && pos.z - SCREEN.z < 8;
@@ -3526,13 +3538,13 @@ function updateScreen() {
   const show = videoOn && !!tvQuad;
   tv.hidden = !videoOn;
   tv.style.visibility = show ? 'visible' : 'hidden';
-  panelMesh.material = videoOn ? holeMaterial : idleMaterial;
-  if (!near || !videoOn) setTouch(false);
+  panelMesh.material = tvDark ? darkMaterial : videoOn ? holeMaterial : idleMaterial;
+  if (!near || !videoOn || tvDark) setTouch(false);
   const touching = document.body.classList.contains('touchtv');
   dock.hidden = !(near && (menuOpen || touching));
   linkform.hidden = $('linknote').hidden = $('songs').hidden = !menuOpen;
   offBtn.disabled = !videoKey;
-  touchBtn.hidden = !videoOn;
+  touchBtn.hidden = !videoOn || tvDark;
   controlBtn.hidden = grip.hidden = !menuOpen;
   placeDock();
   updateControl();
@@ -3958,10 +3970,7 @@ renderer.setAnimationLoop(now => {
   last = now;
   countFrame(now);
   updateLOD(dt);
-  const first = joined && !player.visible;
-  updateCulling(now, first);
   renderer.shadowMap.needsUpdate = shadowFrame++ % shadowEvery === 0;
   renderer.render(scene, camera);
   stickers.update();
-  showCulling(first);
 });

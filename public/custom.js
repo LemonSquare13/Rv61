@@ -35,10 +35,18 @@ export function createCustomEmotes({ send, tap, toast, modMenu, draggable, stick
     #customMenu div { position:static; margin:0; padding:0; border:0; border-radius:0; background:none; }
     #customMenu .grab { display:block; padding:6px 4px; touch-action:none; cursor:move; }
     #customMenu .box { display:grid; gap:8px; width:240px; max-width:calc(100vw - 40px); }
-    #customMenu label { display:grid; gap:3px; }
-    #customMenu input { min-width:0; width:100%; box-sizing:border-box; font:inherit; }
+    #customMenu .head { display:grid; grid-template-columns:1fr auto; align-items:center; }
+    #customMenu input { min-width:0; width:100%; box-sizing:border-box; font:inherit; color:#fff; background:#0a0f21; border:1px solid #ffffff24; border-radius:8px; padding:6px; }
+    #customMenu input[type=range] { padding:0; border:0; background:none; accent-color:#ffc93c; }
     #customMenu button { min-height:36px; border:0; border-radius:10px; background:#27325a; color:#fff; font:inherit; }
-    #customMenu .row { display:grid; grid-template-columns:36px 1fr 74px 36px; gap:4px; align-items:center; }
+    #customMenu button.close { background:none; min-width:32px; }
+    #customMenu button.add { background:#ffc93c; font-size:18px; }
+    #customMenu .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    #customMenu .pick { position:relative; display:grid; place-items:center; height:48px; font-size:22px; border:1px dashed #ffffff55; border-radius:10px; }
+    #customMenu .pick input { position:absolute; inset:0; height:100%; opacity:0; }
+    #customMenu .pick.on { border:2px solid #22c55e; background:#22c55e33; }
+    #customMenu .time { display:grid; grid-template-columns:auto 1fr 68px; gap:6px; align-items:center; }
+    #customMenu .row { display:grid; grid-template-columns:36px 1fr 68px 36px; gap:4px; align-items:center; }
     #customMenu .row img { width:36px; height:36px; object-fit:contain; }
     body.touchtv #customMenu { pointer-events:auto; }` });
 
@@ -46,23 +54,32 @@ export function createCustomEmotes({ send, tap, toast, modMenu, draggable, stick
   open.setAttribute('role', 'switch'); open.setAttribute('aria-checked', 'false');
   const menu = el('div', { id: 'customMenu', hidden: true });
   const box = el('div', { className: 'box' }), saved = el('div', { className: 'box' });
-  const name = el('input', { maxLength: 16, placeholder: 'Pangalan ng emote' });
+  const name = el('input', { maxLength: 16, placeholder: 'Pangalan' });
   const img = el('input', { type: 'file', accept: 'image/webp,image/gif,.webp,.gif' });
   const snd = el('input', { type: 'file', accept: 'audio/*' });
   const ms = el('input', { type: 'number', min: 200, max: 10000, step: 1, value: 3000 });
   const slide = el('input', { type: 'range', min: 200, max: 10000, step: 100, value: 3000 });
   slide.oninput = () => ms.value = slide.value;
   ms.oninput = () => slide.value = ms.value;
-  const add = el('button', { type: 'button', textContent: '➕ Idagdag sa emotan' });
-  const close = el('button', { type: 'button', textContent: '✖ Isara' });
-  const label = (text, ...inputs) => { const l = el('label', { textContent: text }); l.append(...inputs); return l; };
-  box.append(name, label('Animation (.webp o .gif, hanggang 1 MB)', img), label('Sound (hanggang 250 KB, pwedeng wala)', snd),
-    label('Haba sa millisecond (200 hanggang 10000)', ms, slide), add, saved, close);
+  const add = el('button', { type: 'button', textContent: '➕', className: 'add', title: 'Idagdag sa emotan', ariaLabel: 'Idagdag sa emotan' });
+  const close = el('button', { type: 'button', textContent: '✕', className: 'close', ariaLabel: 'Isara' });
+  // Icon na lang ang file picker; nagiging berde pag may napili na
+  const pick = (icon, hint, input) => { const l = el('label', { className: 'pick', textContent: icon, title: hint }); input.ariaLabel = hint; l.append(input); return l; };
+  const picks = el('div', { className: 'pair' }), time = el('div', { className: 'time' });
+  picks.append(pick('🖼️', 'Animation (.webp o .gif, hanggang 1 MB)', img), pick('🔊', 'Sound (hanggang 250 KB, pwedeng wala)', snd));
+  ms.ariaLabel = slide.ariaLabel = 'Haba sa millisecond';
+  time.append(el('span', { textContent: '⏱️' }), slide, ms);
+  const mark = () => { for (const i of [img, snd]) i.parentElement.classList.toggle('on', !!i.value); };
+  img.addEventListener('change', mark); snd.addEventListener('change', mark);
+  const head = el('div', { className: 'head' }), title = el('span');
+  head.append(title, close);
+  box.append(head, name, picks, time, add, saved);
   menu.append(box);
   document.head.append(style);
   document.body.append(menu);
-  modMenu.insertBefore(open, modMenu.querySelector('.more')?.previousSibling ?? null);
-  draggable(menu, 'Costume emote', 'customMenuAt');
+  open.classList.add('opens');
+  modMenu.querySelector('[data-mod-pane="tools"]').append(open);
+  draggable(menu, 'Costume emote', 'customMenuAt', title);
   tap(open, () => menu.hidden = !menu.hidden);
   tap(close, () => menu.hidden = true);
   // sumusunod ang on/off ng switch kahit saan isinara ang menu
@@ -80,6 +97,7 @@ export function createCustomEmotes({ send, tap, toast, modMenu, draggable, stick
       send({ type: 'custom', name: name.value.trim() || 'Emote', img: await read(i), snd: s ? await read(s) : '', ms: Number(ms.value) });
       name.value = img.value = snd.value = '';
     } catch { toast('Hindi mabasa ang file'); }
+    mark();
   });
 
   // Unang frame lang = picture na hindi gumagalaw

@@ -105,7 +105,7 @@ export function createBots({ others, add, remove, planks, colors, myColor, emote
       pals.set(key, pal = join(name, s.x, s.z));
       toast(`${name} sumali sa laro`);
     }
-    Object.assign(pal, { x: s.x, y: Number.isFinite(s.y) ? s.y : 0, z: s.z, r: s.r, s: s.s === true, f: s.f === true, pr: s.pr === true, rs: s.rs === 1 || s.rs === 2 ? s.rs : 0 });
+    Object.assign(pal, { x: s.x, y: Number.isFinite(s.y) ? s.y : 0, z: s.z, r: s.r, s: s.s === true, f: s.f === true, pr: s.pr === true, rs: [1, 2, 3].includes(s.rs) ? s.rs : 0 });
     if (['hi', 'point', 'dance', 'lol'].includes(m.emote)) act(pal, m.emote);
     if (typeof m.say === 'string') say(pal, m.say.slice(0, 100));
   }

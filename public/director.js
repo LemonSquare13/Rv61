@@ -802,11 +802,6 @@ export function createDirector(api) {
   let hideUi = load('aiHideUi', '0') === '1';
   smooth = load('aiSmooth', '1') === '1';
   const button = (text, action, cls = '') => { const b = make('button', { type: 'button', textContent: text, className: cls }); b.addEventListener('click', () => { b.blur(); action(); }); return b; };
-  const toggle = (text, value, change) => {
-    const b = button(text, () => { const on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(on)); change(on); }, 'switch');
-    b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(value));
-    return b;
-  };
   const box = make('textarea', { value: load('aiScript', PRESETS['🎬 Demo scene']), spellcheck: false, placeholder: 'walk tv\ncam front 5\nemote dance' });
   box.addEventListener('input', () => save('aiScript', box.value));
   const out = make('output');
@@ -817,7 +812,7 @@ export function createDirector(api) {
     out.scrollTop = out.scrollHeight;
   }
   const addLine = text => { box.value = `${box.value.trimEnd()}\n${text}`.trim(); save('aiScript', box.value); box.scrollTop = box.scrollHeight; };
-  const presets = make('select', { ariaLabel: 'Mga handang scene' }, new Option('📂 Mga handang scene...', ''), ...Object.keys(PRESETS).map(k => new Option(k, k)));
+  const presets = make('select', { ariaLabel: 'Mga handang scene' }, new Option('📂', ''), ...Object.keys(PRESETS).map(k => new Option(k, k)));
   presets.addEventListener('change', () => {
     if (PRESETS[presets.value]) { box.value = PRESETS[presets.value]; save('aiScript', box.value); }
     presets.value = ''; presets.blur();
@@ -828,20 +823,27 @@ export function createDirector(api) {
     catch { box.value = text; log('Hindi makopya nang kusa: kopyahin ang laman ng kahon.'); }
   }
   const handle = make('span', { style: 'flex:1' });
+  const icon = (text, hint, action, cls = '') => { const b = button(text, action, cls); b.title = b.ariaLabel = hint; return b; };
+  const flag = (text, hint, value, change) => { // on/off na icon; may toast para alam kung ano iyon
+    const b = icon(text, hint, () => { const on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(on)); change(on); api.toast(`${hint}: ${on ? 'On' : 'Off'}`); });
+    b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(value));
+    return b;
+  };
   const panel = make('section', { id: 'director', hidden: true },
-    make('p', { className: 'head' }, handle, button('✖', () => panel.hidden = true, 'close')),
-    make('p', {}, presets),
+    make('p', { className: 'head' }, handle, button('✕', () => panel.hidden = true, 'close')),
+    presets,
     box,
-    make('p', {}, button('▶ Takbuhin', () => run(box.value), 'go'), button('⏹ Itigil', () => stop())),
-    make('p', {},
-      button('📍 Pwesto ko', () => addLine(`walk ${round(pos.x)} ${round(pos.z)}; face ${degOf(player.rotation.y)}`)),
-      button('🎥 Itong anggulo', () => {
+    make('p', { className: 'icons two' }, icon('▶', 'Takbuhin', () => run(box.value), 'go'), icon('⏹', 'Itigil', () => stop())),
+    make('p', { className: 'icons' },
+      icon('📍', 'Pwesto ko', () => addLine(`walk ${round(pos.x)} ${round(pos.z)}; face ${degOf(player.rotation.y)}`)),
+      icon('🎥', 'Itong anggulo', () => {
         const p = camera.position, d = camera.getWorldDirection(p.clone());
         addLine(`cam at ${[p.x, p.y, p.z].map(round).join(' ')} look ${[p.x + d.x * 8, p.y + d.y * 8, p.z + d.z * 8].map(round).join(' ')}`);
-      })),
-    make('p', {}, button('📋 AI guide', copyGuide), button('↶ Alisin blocks', () => run('undo'))),
-    make('p', { className: 'toggles' }, toggle('🙈 Itago UI', hideUi, on => { hideUi = on; save('aiHideUi', on ? '1' : '0'); }),
-    toggle('🎞️ Smooth', smooth, on => { smooth = on; save('aiSmooth', on ? '1' : '0'); })),
+      }),
+      icon('📋', 'Kopyahin ang AI guide', copyGuide),
+      icon('↶', 'Alisin blocks', () => run('undo')),
+      flag('🙈', 'Itago UI', hideUi, on => { hideUi = on; save('aiHideUi', on ? '1' : '0'); }),
+      flag('🎞️', 'Smooth', smooth, on => { smooth = on; save('aiSmooth', on ? '1' : '0'); })),
     out);
   // para hindi gumalaw ang player habang nagta-type
   for (const type of ['keydown', 'keyup']) panel.addEventListener(type, e => e.stopPropagation());
@@ -853,7 +855,8 @@ export function createDirector(api) {
   api.draggable(panel, 'AI Director', 'directorAt', handle);
   const modButton = make('button', { type: 'button', textContent: '🎬 AI Director', hidden: true });
   api.tap(modButton, () => { panel.hidden = !panel.hidden; });
-  api.modMenu.firstChild.after(modButton);
+  modButton.className = 'opens';
+  api.modMenu.querySelector('[data-mod-pane="tools"]').prepend(modButton);
 
   function cine(on) { document.body.classList.toggle('cine', on); }
   function title(text) {

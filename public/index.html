@@ -71,10 +71,6 @@
   .panel { position:fixed; top:64px; right:12px; display:grid; gap:6px; padding:8px; background:#fff; border:3px solid #14213d; border-radius:8px; z-index:4; transform-origin:top right; visibility:hidden; opacity:0; scale:.6; transition:opacity .2s, scale .25s cubic-bezier(.3,1.5,.5,1), visibility .25s; }
   .panel.open { visibility:visible; opacity:1; scale:1; }
   .panel button { font-size:14px; border-width:2px; text-align:left; }
-  #emotes [data-emote="sticker"] { display:grid; place-items:center; height:64px; padding:4px; text-align:center; }
-  #emotes [data-emote="sticker"] img { max-width:100%; max-height:54px; }
-  #emotes [data-emote="sticker"] img[hidden] { display:none; }
-  #emotes [data-emote="sticker"].blank { outline:2px dashed #aab4d4; outline-offset:-7px; }
   .panel button:disabled { background:#d9dde3; color:#6b7280; }
   .panel button[hidden], body.lobby :is(#restBtn, #emoteBtn, #rename, #again) { display:none; }
   #help { display:none; }
@@ -150,8 +146,7 @@
   #act { position:fixed; right:20px; bottom:200px; z-index:4; min-height:48px; padding:10px 16px; font:700 16px Fredoka,"Trebuchet MS",sans-serif; border:0; border-radius:12px; background:#ffc93c; color:#1b2442; touch-action:none; }
   #act[hidden] { display:none; }
   #modBtn { position:fixed; left:180px; top:64px; z-index:4; width:48px; height:48px; font-size:22px; border:2px solid #fff; border-radius:12px; background:#ffc93c; touch-action:none; }
-  #modMenu { position:fixed; left:12px; top:122px; z-index:4; display:flex; flex-direction:column; gap:8px; padding:10px; border-radius:14px; background:#1b2442ee; color:#fff; font:700 15px Fredoka,"Trebuchet MS",sans-serif; }
-  #modMenu button { min-height:44px; padding:8px 14px; font:inherit; border:0; border-radius:10px; background:#fff; color:#1b2442; touch-action:none; }
+  #modMenu { position:fixed; left:12px; top:122px; z-index:4; display:flex; flex-direction:column; }
   #modBtn[hidden], #modMenu[hidden] { display:none; }
   #modMenu { transform-origin:top left; animation:popin .3s cubic-bezier(.3,1.6,.5,1); }
   body.touchtv :is(#modBtn, #modMenu) { pointer-events:auto; }
@@ -209,9 +204,6 @@
   @media (prefers-reduced-motion: reduce) { #turn .phone, #turn .arrow, #corner #full { animation:none; } #turn .phone { transform:rotate(-90deg); } }
   /* Limang button sa kanto: nasa dulo para hindi ma-override, at hindi tumama sa pangalan */
   @media (max-width:480px) { nav#corner { gap:4px; } nav#corner button { padding:8px 9px; } body div#hud { max-width:calc(100vw - 306px); } }
-  /* Kasya ang mod menu kahit maliit ang screen */
-  #modMenu { gap:6px; max-height:calc(100dvh - 128px); overflow-y:auto; }
-  #modMenu button { flex:none; min-height:38px; padding-block:6px; }
   /* Listahan ng kanta: isa bawat linya, may numero, 5 ang kita tapos i-scroll */
   #dock { flex-direction:row; flex-wrap:wrap; align-content:flex-start; z-index:5; }
   #dock > #songs, #dock > #linkform, #dock > #linknote { width:100%; }
@@ -264,11 +256,8 @@
   body.touchtv :is(#camMenu, #camShow) { pointer-events:auto; }
   /* Hawakan ng Mod Menu at Camera menu, at ang naka-collapse na setting */
   .grab { display:block; flex:none; padding:8px 12px; border-radius:10px; background:#0b1026; color:#ffc93c; font:700 13px Fredoka,"Trebuchet MS",sans-serif; text-align:center; white-space:nowrap; cursor:move; touch-action:none; user-select:none; -webkit-user-select:none; }
-  #modMenu .grab { position:sticky; top:-10px; z-index:1; }
   #camMenu .grab { position:sticky; top:-6px; z-index:1; }
   #camMenu button { flex:none; }
-  #modMenu .more { display:flex; flex:none; flex-direction:column; gap:6px; }
-  #modMenu .more[hidden] { display:none; }
   /* Hide UI: tago lahat; ang joystick at taas/baba ay hindi kita pero gumagana pa rin */
   #camShow { position:fixed; z-index:6; padding:0; border:0; background:transparent; opacity:0; touch-action:none; }
   /* Animation pag lumalabas ang menu ng Camera at AI Director */
@@ -279,9 +268,6 @@
   #camMenu .grab, #camMenu button:first-of-type { grid-column:1 / -1; }
   /* Mababang screen (naka-landscape na phone): mas maliit ang mga menu */
   @media (max-height:500px) {
-    #modMenu { padding:8px; gap:5px; font-size:13px; }
-    #modMenu .more { gap:5px; }
-    #modMenu button { min-height:34px; padding:4px 10px; }
     #camMenu { gap:5px; }
     #camMenu button { min-height:36px; padding:4px 10px; font-size:13px; }
   }
@@ -292,16 +278,12 @@
   /* Hawakan: simpleng pamagat na may dilaw na grip */
   body :is(#modMenu, #camMenu, #director) .grab { display:flex; align-items:center; gap:8px; min-height:32px; padding:0 4px; border-radius:0; background:#131b34; color:#fff; font:700 14px Fredoka,"Trebuchet MS",sans-serif; text-align:left; }
   body :is(#modMenu, #camMenu, #director) .grab::before { content:'⠿'; color:#ffc93c; font-size:17px; }
-  body #modMenu .grab { top:-8px; }
   body #camMenu .grab { top:-8px; }
   body :is(#modMenu, #camMenu, #director) :is(button, select) { min-height:36px; padding:4px 10px; border:1px solid #ffffff14; border-radius:10px; background:#27325a; color:#fff; font:600 13px Fredoka,"Trebuchet MS",sans-serif; }
   body :is(#modMenu, #camMenu, #director) :is(button, select):active { background:#3a487a; }
   body :is(#modMenu, #camMenu, #director) :is(button, select, textarea):focus-visible { outline:2px solid #ffc93c; outline-offset:1px; }
   body :is(#modMenu, #director) .switch::after { background-color:#56608a; }
   body :is(#modMenu, #director) .switch[aria-checked="true"]::after { background-color:#22c55e; }
-  /* Mod Menu: 2 hanay ang dagdag na setting para hindi mag-scroll */
-  body #modMenu { min-width:190px; }
-  body #modMenu .more:not([hidden]) { display:grid; grid-template-columns:repeat(2, minmax(150px, 1fr)); gap:6px; }
   /* Camera */
   body #camMenu { width:200px; }
   body #camMenu button[aria-pressed="true"] { background:#22c55e; color:#08240f; }
@@ -316,7 +298,12 @@
   body #director .head .close { min-width:36px; }
   body #director textarea { height:min(92px, 24dvh); flex:none; border:1px solid #ffffff24; border-radius:10px; background:#0a0f21; color:#d6def5; padding:8px; font:12px/1.5 ui-monospace,monospace; }
   body #director p { gap:6px; }
-  body #director p > button:not(.close) { flex:1 1 40%; }
+  body #director .icons { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; }
+  body #director .icons.two { grid-template-columns:3fr 1fr; }
+  body #director .icons button { padding:0; min-width:0; font-size:17px; }
+  body #director .icons button[aria-checked="true"] { background:#22c55e55; border-color:#22c55e; }
+  body #director select { width:100%; }
+  body #director output:empty { display:none; }
   body #director .go { border-color:transparent; background:#ffc93c; color:#14213d; font-weight:700; }
   .gfx { position:static; background:none; border:0; border-radius:0; padding:2px 0 6px; display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
   .gfx span { grid-column:1/-1; font-size:14px; }
@@ -330,12 +317,28 @@
   body :is(#modMenu, #camMenu, #director, #customMenu) button { touch-action:pan-x pan-y; }
   body :is(#modMenu, #camMenu, #director, #customMenu) .resize { position:sticky; bottom:-8px; z-index:2; display:block; flex:none; align-self:stretch; grid-column:1 / -1; min-height:30px; line-height:30px; text-align:right; padding-right:6px; background:#131b34; color:#ffc93c; font-size:20px; cursor:nwse-resize; touch-action:none; user-select:none; -webkit-user-select:none; }
   body :is(#modMenu, #camMenu).sized { align-content:start; }
-  body #modMenu.sized .more:not([hidden]) { grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); }
   body #customMenu.sized .box { width:auto; max-width:none; }
   /* Paglabas ng Costume emote at AI Director */
   body :is(#customMenu, #director) { transform-origin:top left; animation:menuBounce .4s cubic-bezier(.3,1.5,.5,1); }
   @keyframes menuBounce { from { opacity:0; transform:translateY(-16px) scale(.7); } to { opacity:1; transform:none; } }
   body.lite :is(#customMenu, #director) { animation:none; }
+  /* ----- Mod Menu: compact na panel na may tabs ----- */
+  body #modMenu { width:280px; max-width:calc(100vw - 16px); max-height:calc(100dvh - 128px); box-sizing:border-box; padding:0 10px; gap:0; }
+  body #modMenu[hidden] { display:none; }
+  body #modMenu .modhead { padding:0; border:0; border-radius:0; position:sticky; top:0; z-index:1; flex:none; display:grid; grid-template-columns:1fr auto; align-items:center; background:#131b34; }
+  body #modMenu .modhead .grab { min-height:34px; }
+  body #modMenu .close { min-height:32px; min-width:32px; padding:0; border:0; background:none; color:#aab3d6; }
+  body #modMenu .tabs { position:static; border:0; border-radius:0; background:none; padding:0; grid-column:1 / -1; display:flex; gap:4px; padding-bottom:4px; }
+  body #modMenu .tabs button { flex:1; min-height:32px; padding:0; border:0; background:none; color:#aab3d6; }
+  body #modMenu .tabs button[aria-pressed="true"] { background:#ffc93c; color:#14213d; }
+  body #modMenu .pane { position:static; background:none; border:0; border-radius:0; padding:0; flex:none; display:flex; flex-direction:column; }
+  body #modMenu .pane[hidden], body #modMenu .pane button[hidden] { display:none; }
+  body #modMenu .pane button { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:40px; padding:4px 2px; border:0; border-top:1px solid #ffffff17; border-radius:0; background:none; text-align:left; }
+  body #modMenu .pane button:active { background:#ffffff14; }
+  body #modMenu .pane button.opens::after { content:'›'; width:auto; height:auto; background:none; color:#aab3d6; font-size:20px; }
+  body #modMenu .pane button.opens[aria-checked="true"]::after { color:#ffc93c; }
+  body #modMenu .resize { bottom:0; align-self:flex-end; flex:none; min-height:14px; line-height:14px; margin-right:-8px; padding:0; background:none; font-size:14px; }
+  @media (max-height:500px) { body #modMenu .pane button { min-height:34px; } }
 </style>
 <body class="lobby">
 <iframe id="tv" referrerpolicy="strict-origin-when-cross-origin" title="Video sa screen" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-presentation" hidden></iframe>
@@ -383,6 +386,7 @@
 <section id="restMenu" class="panel">
   <button type="button" data-rest="1">🌿 Umupo sa damo</button>
   <button type="button" data-rest="2">😌 Humiga</button>
+  <button type="button" data-rest="3">😔 Relapse</button>
   <button type="button" data-rest="0">🧍 Tumayo</button>
 </section>
 <section id="emotes" class="panel">
@@ -390,7 +394,6 @@
   <button type="button" data-emote="point">👉 Turo</button>
   <button type="button" data-emote="dance">💃 Sayaw</button>
   <button type="button" data-emote="lol">🤣 LOL</button>
-  <button type="button" data-emote="sticker" class="blank" aria-label="Sticker (wala pa)"><img alt="" hidden></button>
 </section>
 <section id="menu" class="panel">
   <button type="button" id="rename">✏️ Palitan ang pangalan</button>
@@ -398,8 +401,6 @@
   <button type="button" id="namesBtn" class="switch" role="switch" aria-checked="true">🏷️ Show names</button>
   <button type="button" id="pingBtn" class="switch" role="switch" aria-checked="false">📶 Show ping</button>
   <button type="button" id="fpsBtn" class="switch" role="switch" aria-checked="true">🎞️ Show FPS</button>
-  <button type="button" id="liteBtn" class="switch" role="switch" aria-checked="false">⚡ Bawas-lag</button>
-  <button type="button" id="farTexBtn" class="switch" role="switch" aria-checked="false">🔭 Low-res sa malayo</button>
   <div class="gfx" role="radiogroup" aria-label="Graphics"><span>🎨 Graphics</span>
     <button type="button" role="radio" data-gfx="low" aria-checked="true">Low</button>
     <button type="button" role="radio" data-gfx="medium" aria-checked="false">Medium</button>
@@ -409,7 +410,7 @@
   <label class="vol"><span>🎙️ Voice <output></output></span><input id="voiceVol" type="range" min="0" max="100" step="5"></label>
   <label class="vol"><span>🎵 Music ng TV <output></output></span><input id="musicVol" type="range" min="0" max="100" step="5"></label>
   <!-- Bersyon: dagdagan ng 1 sa bawat pagbabago (tingnan ang README.md) -->
-  <small id="version">v130</small>
+  <small id="version">v137</small>
 </section>
 <ul id="toasts" aria-live="polite"></ul>
 <div id="help" hidden>Keyboard: WASD move, Space jump, C yuko (hawakan), Q/E or mouse drag to look, R respawn, scroll or I/O to zoom, 1 Hi, 2 Turo, 3 Sayaw, Shift takbo, E pinto o kunin ang basket, 4 hawak/tago ng basket, G ibaba, 5 plank block (V ilagay, i-click ang plank tapos X para alisin), E sa Cable Table para gumawa ng UTP, 6 hawak/tago ng cable. Chat (Marvin): /morning /day /afternoon /night. Sa phone, isagad ang joystick para tumakbo.<br>(I-tap ito para isara.)<br>
