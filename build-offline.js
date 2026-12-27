@@ -5,7 +5,7 @@ const cut = (a, b) => s.slice(s.indexOf(a), s.indexOf(b));
 writeFileSync('public/offline.js', `// Auto-generated mula sa server.js, huwag i-edit
 const handlers = {};
 const wss = { clients: new Set(), on: (_, f) => handlers.connection = f };
-${cut('const players = new Map()', 'server.listen(')}
+${cut('const players = new Map()', '// I-save ang sticker sa file')}
 export function localSocket() {
   const on = {};
   const client = { readyState: 0, send: data => setTimeout(() => on.message?.(data)) };

@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import { WebSocketServer } from 'ws';
 import path from 'node:path';
@@ -39,7 +39,11 @@ const server = http.createServer(async (req, res) => {
     '/game.js': 'public/game.js',
     '/cable.js': 'public/cable.js',
     '/bots.js': 'public/bots.js',
+    '/sticker.js': 'public/sticker.js',
+    '/custom.js': 'public/custom.js',
     '/director.js': 'public/director.js',
+    '/offline.js': 'public/offline.js',
+    '/sw.js': 'public/sw.js',
     '/tv.jpg': 'public/tv.jpg'
   };
   if (!Object.prototype.hasOwnProperty.call(files, url)) { res.writeHead(404); return res.end('Not found'); }
@@ -58,7 +62,7 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-const wss = new WebSocketServer({ server, maxPayload: 16384 });
+const wss = new WebSocketServer({ server, maxPayload: 1800000 }); // malaki para sa sticker ni Marvin; iba hanggang 16 KB lang
 const players = new Map();
 let nextId = 1;
 // The big screen: everyone sees the same video. Only Streamable and YouTube links are accepted.
@@ -109,6 +113,29 @@ function setTime(at) { skyStart = Date.now() - at * 1000; if (frozenAt !== null)
 let farSound = false; // true = buo ang music kahit malayo
 let noPing = false; // true = walang ping request, tipid sa bandwidth
 const modsMessage = () => JSON.stringify({ type: 'mods', far: farSound, noPing });
+// Video sticker (animated WebP) na in-upload ni Marvin, pareho para sa lahat
+const STICKER_HEAD = 'data:image/webp;base64,';
+const validSticker = d => typeof d === 'string' && d.startsWith(STICKER_HEAD + 'UklGR') && // "RIFF"
+  d.length <= STICKER_HEAD.length + 1398104 && /^[A-Za-z0-9+/]+={0,2}$/.test(d.slice(STICKER_HEAD.length)); // hanggang 1 MB
+let sticker = '', keepSticker = () => {};
+if (globalThis.document) { // offline: sa browser naka-save
+  try { sticker = localStorage.getItem('sticker') || ''; } catch {}
+  keepSticker = d => { try { localStorage.setItem('sticker', d); } catch {} };
+}
+const stickerMessage = () => JSON.stringify({ type: 'sticker', data: sticker });
+// Costume emote ni Marvin: animation + sound + haba (ms)
+const customs = new Map(); // cid -> { cid, name, img, snd, ms }
+const clampMs = v => Math.min(10000, Math.max(200, Math.round(Number(v)) || 3000));
+const validCustom = c => typeof c?.img === 'string' && c.img.length <= 1398130 && /^data:image\/(webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(c.img) &&
+  typeof c.snd === 'string' && c.snd.length < 345000 && (c.snd === '' || /^data:audio\/[\w.+-]+;base64,[A-Za-z0-9+/]+={0,2}$/.test(c.snd));
+function loadCustoms(text) {
+  try { for (const c of JSON.parse(text)) if (validCustom(c) && Number.isInteger(c.cid)) customs.set(c.cid, c); } catch {}
+}
+let keepCustoms = () => {};
+if (globalThis.document) { // offline: sa browser naka-save
+  try { loadCustoms(localStorage.getItem('customs') || '[]'); } catch {}
+  keepCustoms = () => { try { localStorage.setItem('customs', JSON.stringify([...customs.values()])); } catch {} };
+}
 // Si BaLiw at ang mga "friend on": sa browser ni Marvin (may-ari) sila gumagalaw.
 // Taga-pasa lang ang server para makita ng ibang player. Hindi na sila ibinabalik sa may-ari.
 const pals = new Map(); // pangalan (maliit na titik) -> player
@@ -143,6 +170,9 @@ function friendMessage(owner, m) {
 // Ang pinto at basket ay pareho para sa lahat
 // null = awtomatiko; true/false = pinilit gamit ang E hanggang makaalis ang lahat sa pinto
 let doorForce = null;
+let obby = false; // bukas ba ang obby blocks
+const OBBY_SWITCH = { x: 12, z: 9 };
+const obbyMessage = () => JSON.stringify({ type: 'obby', on: obby });
 const DOOR = { x: 17, z: -5 };
 const doorMessage = () => JSON.stringify({ type: 'door', force: doorForce });
 // Mga plank block (1x1x1) na nilagay ng players
@@ -162,6 +192,7 @@ wss.on('connection', ws => {
   ws.on('error', () => {});
   ws.send(modsMessage()); // para alam agad kung naka-off ang ping
   ws.on('message', data => {
+    if (data.length > 16384 && players.get(id)?.name.toLowerCase() !== 'marvin') return;
     let m;
     try { m = JSON.parse(data); } catch { return; }
     if (m?.type === 'ping' && !noPing && Number.isFinite(m.t)) return ws.send(JSON.stringify({ type: 'pong', t: m.t }));
@@ -174,10 +205,13 @@ wss.on('connection', ws => {
       ws.send(JSON.stringify({ type: 'joined', name }));
       ws.send(videoMessage());
       ws.send(doorMessage());
+      ws.send(obbyMessage());
       ws.send(basketMessage());
       ws.send(JSON.stringify({ type: 'planks', list: [...planks.values()] }));
       ws.send(skyMessage());
       ws.send(modsMessage());
+      ws.send(stickerMessage());
+      for (const item of customs.values()) ws.send(JSON.stringify({ type: 'custom', item }));
       sendNames();
       announce(`${name} sumali sa laro`, id);
       return;
@@ -221,7 +255,40 @@ wss.on('connection', ws => {
       ws.lastMod = Date.now();
       return sendPlayers(JSON.stringify({ type: 'event', text }));
     }
+    if (p && m?.type === 'sticker' && p.name.toLowerCase() === 'marvin') {
+      if (m.data !== '' && !validSticker(m.data)) return ws.send(JSON.stringify({ type: 'event', text: 'Hindi tinanggap ang sticker. WebP lang, hanggang 1 MB.' }));
+      if (Date.now() - (ws.lastSticker || 0) < 2000) return ws.send(JSON.stringify({ type: 'event', text: 'Sandali lang, subukan ulit.' }));
+      ws.lastSticker = Date.now(); sticker = m.data; keepSticker(sticker);
+      sendPlayers(stickerMessage());
+      return sendPlayers(JSON.stringify({ type: 'event', text: sticker ? 'May bagong sticker sa Emote! 🎉' : 'Tinanggal ang sticker' }));
+    }
+    if (p && ['custom', 'customms', 'customdel'].includes(m?.type) && p.name.toLowerCase() === 'marvin') {
+      const say = text => ws.send(JSON.stringify({ type: 'event', text }));
+      let out;
+      if (m.type === 'custom') {
+        if (customs.size >= 6) return say('Puno na: 6 na costume emote lang. Magtanggal muna.');
+        if (!validCustom(m)) return say('Hindi tinanggap. Tingnan ang uri at laki ng file.');
+        const cid = Math.max(0, ...customs.keys()) + 1;
+        const item = { cid, name: String(m.name).slice(0, 16), img: m.img, snd: m.snd, ms: clampMs(m.ms) };
+        customs.set(cid, item);
+        out = { type: 'custom', item };
+        say('Naidagdag na sa emotan! 🎉');
+      } else {
+        const item = customs.get(m.cid);
+        if (!item) return;
+        if (m.type === 'customms') { item.ms = clampMs(m.ms); out = { type: 'custom', item }; }
+        else { customs.delete(m.cid); out = { type: 'customdel', cid: m.cid }; }
+      }
+      keepCustoms();
+      return sendPlayers(JSON.stringify(out));
+    }
     if (p && m?.type === 'friend' && p.name.toLowerCase() === 'marvin') return friendMessage(id, m);
+    if (p && m?.type === 'obby' && typeof m.on === 'boolean') {
+      if (m.on === obby || Date.now() - (ws.lastObby || 0) < 1000 || distance(p, OBBY_SWITCH) > 4) return;
+      ws.lastObby = Date.now(); obby = m.on;
+      sendPlayers(obbyMessage());
+      return sendPlayers(JSON.stringify({ type: 'event', text: `${obby ? '🟢 Naka-ON' : '🔴 Naka-OFF'} na ang Obby Challenge (${p.name})` }));
+    }
     if (p && m?.type === 'door' && typeof m.open === 'boolean') {
       if (Date.now() - (ws.lastDoor || 0) < 300 || distance(p, DOOR) > 4) return;
       ws.lastDoor = Date.now(); doorForce = m.open;
@@ -289,11 +356,12 @@ wss.on('connection', ws => {
     // Ping ng bawat player, kasama sa state para makita ng iba
     if (p && m?.type === 'myping' && !noPing && Number.isFinite(m.ms)) return void (p.ping = Math.min(9999, Math.max(0, Math.round(m.ms))));
     if (p && m?.type === 'leave') return leave(id);
-    if (p && m?.type === 'emote' && ['hi', 'point', 'dance', 'lol'].includes(m.emote)) {
+    if (p && m?.type === 'emote' && (['hi', 'point', 'dance', 'lol', 'sticker'].includes(m.emote) || (/^c:\d+$/.test(m.emote) && customs.has(Number(m.emote.slice(2)))))) {
+      if (m.emote === 'sticker' && !sticker) return;
       if (Date.now() - (ws.lastEmote || 0) < 1000) return;
       ws.lastEmote = Date.now();
       const out = JSON.stringify({ type: 'emote', id, emote: m.emote });
-      for (const c of wss.clients) if (c.readyState === 1 && players.has(c.id)) c.send(out);
+      sendOthers(id, out); // ang nag-emote ay nag-play na sa sarili niya
       return;
     }
     // Voice chat setup messages are passed from one player to another
@@ -338,7 +406,7 @@ function leave(id) {
     Object.assign(basket, { holder: null, held: false }, gone.y > -1.5 ? { x: gone.x, y: gone.y, z: gone.z } : BASKET_HOME);
     sendPlayers(basketMessage());
   }
-  if (!players.size) { doorForce = null; Object.assign(basket, BASKET_HOME); }
+  if (!players.size) { obby = false; doorForce = null; Object.assign(basket, BASKET_HOME); }
   if (!players.size) { position = elapsed(); video.playing = false; }
   sendNames();
   announce(`${gone.name} umalis`, id);
@@ -365,6 +433,15 @@ setInterval(() => {
   for (const c of wss.clients)
     if (c.readyState === 1) c.send(JSON.stringify({ type: 'state', you: c.id, players: list.filter(q => q.owner !== c.id) }));
 }, 66);
+
+// I-save ang sticker sa file para hindi mawala pag ni-restart ang server
+const stickerFile = path.join(root, 'sticker.txt');
+readFile(stickerFile, 'utf8').then(d => { if (!sticker && validSticker(d)) sticker = d; }).catch(() => {});
+keepSticker = d => writeFile(stickerFile, d).catch(error => console.log('Sticker:', error.message));
+
+const customFile = path.join(root, 'customs.json');
+readFile(customFile, 'utf8').then(loadCustoms).catch(() => {});
+keepCustoms = () => writeFile(customFile, JSON.stringify([...customs.values()])).catch(error => console.log('Custom emote:', error.message));
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`On this computer: http://localhost:${PORT}`);

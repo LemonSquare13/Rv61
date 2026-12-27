@@ -3,10 +3,14 @@ import { BENCH, createBench, makeCableItem, makeCableIcon } from './cable.js';
 import { OFFLINE } from './mode.js';
 import { createDirector } from './director.js';
 import { createBots } from './bots.js';
+import { createStickers, MAX_BYTES } from './sticker.js';
+import { createCustomEmotes } from './custom.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false; // ina-update kada ilang frame lang (tingnan ang render loop)
+let shadowEvery = 2, shadowFrame = 0;
 renderer.setPixelRatio(Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.5 : 2));
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -27,6 +31,14 @@ sun.shadow.mapSize.set(1024, 1024);
 sun.shadow.normalBias = 0.04;
 Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22 });
 scene.add(sun, sun.target);
+
+// ----- Low-res na texture sa malayo (on/off sa ☰ menu) -----
+// Habang lumalayo ang pixel, mas maliit na mipmap ang binabasa. Malinaw pa rin sa malapit.
+const farLow = { value: 0 };
+THREE.ShaderChunk.map_pars_fragment += '\nuniform float farLow;';
+THREE.ShaderChunk.map_fragment = THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )',
+  'texture2D( map, vMapUv, farLow * 3.0 * smoothstep( 10.0, 28.0, 1.0 / gl_FragCoord.w ) )');
+THREE.Material.prototype.onBeforeCompile = shader => { shader.uniforms.farLow = farLow; };
 
 // Sharp-edged canvas textures give everything the pixel-block look
 function canvasTexture(w, h, paint) {
@@ -222,7 +234,9 @@ function skin(m, map) {
 // ----- Medium graphics: mas detalyadong balat at dahon ng puno -----
 const treeSkins = []; // [material, orihinal na texture]
 function treeSkin(m, map) { treeSkins.push([m.material, map]); return skin(m, map); }
-const barkHD = canvasTexture(64, 64, g => {
+let barkHD, leafHD, coreHD;
+function makeTreeHD() {
+barkHD = canvasTexture(64, 64, g => {
   g.fillStyle = '#e8e1da'; g.fillRect(0, 0, 64, 64);
   for (let i = 0; i < 80; i++) { // hibla at bitak; inuulit sa taas para walang dugtong
     const x = Math.random() * 64, y = Math.random() * 64, h = 10 + Math.random() * 26, bend = Math.random() * 6 - 3;
@@ -243,11 +257,12 @@ const leaves64 = back => canvasTexture(64, 64, g => {
     g.restore();
   }
 });
-const leafHD = leaves64(), coreHD = leaves64('#879a7e');
+leafHD = leaves64(); coreHD = leaves64('#879a7e');
 for (const t of [barkHD, leafHD, coreHD]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; }
+}
 
 // ----- Trees -----
-const crowns = [], leafGeo = new THREE.BoxGeometry(1, 1, 1);
+const treeSpots = [], crowns = [], leafGeo = new THREE.BoxGeometry(1, 1, 1);
 const leafPaint = new THREE.MeshLambertMaterial({ map: foliage });
 const leafShades = ['#2b7a39', '#37943f', '#4cad47', '#6fc24e', '#a3d95c'].map(c => new THREE.Color(c));
 function branch(from, to, thick) {
@@ -256,7 +271,12 @@ function branch(from, to, thick) {
   m.position.copy(a).lerp(b, 0.5); m.lookAt(b);
 }
 // clumps are [x, y, z, radius] measured from the ground at the trunk
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
 function tree(x, z, height, clumps) {
+  const first = scene.children.length;
   // puno na paliit paitaas, may malapad na paanan at mga guhit ng balat
   for (const [w, part, at] of [[0.95, 0.3, 0.15], [0.8, 0.4, 0.5], [0.66, 0.3, 0.85]])
     treeSkin(box(w, height * part, w, '#805235', x, height * at, z), bark);
@@ -276,6 +296,7 @@ function tree(x, z, height, clumps) {
   const crown = new THREE.Group(); crown.position.set(x, height, z); scene.add(crown);
   crowns.push(crown);
   const each = 260, leaves = new THREE.InstancedMesh(leafGeo, leafPaint, clumps.length * each);
+  const order = shuffle([...Array(clumps.length * each).keys()]);
   clumps.forEach(([cx, cy, cz, r], k) => {
     if (cx || cz) branch([x, height - 0.3, z], [x + cx, cy, z + cz], 0.24);
     for (let i = 0; i < each; i++) {
@@ -286,15 +307,16 @@ function tree(x, z, height, clumps) {
       spot.position.set(cx + Math.cos(a) * side * reach, cy - height + up * reach * 0.76, cz + Math.sin(a) * side * reach);
       spot.rotation.set(Math.random() * 0.5 - 0.25, Math.random() * 1.5, Math.random() * 0.5 - 0.25);
       spot.scale.setScalar(r * (0.15 + Math.random() * 0.12));
-      spot.updateMatrix(); leaves.setMatrixAt(k * each + i, spot.matrix);
+      spot.updateMatrix(); leaves.setMatrixAt(order[k * each + i], spot.matrix);
       const shade = Math.min(4, Math.max(0, Math.floor((up + 1) * 2 + Math.random() * 1.3 - 0.2)));
-      leaves.setColorAt(k * each + i, leafShades[shade]);
+      leaves.setColorAt(order[k * each + i], leafShades[shade]);
     }
     treeSkin(box(r * 1.05, r * 0.75, r * 1.05, '#2f8038', cx, cy - height, cz, crown), foliage); // siksik na gitna
   });
   spot.rotation.set(0, 0, 0); spot.scale.setScalar(1);
   leaves.castShadow = leaves.receiveShadow = true;
   crown.add(leaves);
+  treeSpots.push([x, z, scene.children.slice(first)]);
   return crown;
 }
 const TREE = { x: -13, z: -9, half: 0.6 };
@@ -371,7 +393,7 @@ let basket = { holder: null, held: false, x: -9.4, y: 0.06, z: 8.6 };
 // ----- Medium graphics: mas detalyadong bahay (walang dagdag na collision) -----
 const houseHD = new THREE.Group(); scene.add(houseHD);
 const doorHD = new THREE.Group(); door.add(doorHD);
-{
+function buildHouseHD() {
   const map64 = paint => { const t = canvasTexture(64, 64, paint); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
   const courses = (rows, cols, mortar, tones) => map64(g => {
     g.fillStyle = mortar; g.fillRect(0, 0, 64, 64);
@@ -692,6 +714,7 @@ for (const [x, z] of [[-26, -14], [-22, 24], [24, 14], [28, -22], [8, 27], [-30,
   tree(x, z, 2.6, [[0, 4.2, 0, 1.9], [-1.3, 3.4, 0.5, 1.1], [1.3, 3.5, -0.6, 1.2], [0, 5.5, 0, 1.2]]);
 }
 // ----- Picnic blanket, basket and grill -----
+const picnicFrom = scene.children.length;
 const gingham = canvasTexture(14, 11, g => {
   for (let x = 0; x < 14; x++) for (let y = 0; y < 11; y++) {
     g.fillStyle = ['#fffaf0', '#f27d7d', '#c1272d'][(x % 2) + (y % 2)]; g.fillRect(x, y, 1, 1);
@@ -935,6 +958,33 @@ const smoke = Array.from({ length: 18 }, () => {
   return p;
 });
 
+// ----- Low detail pag malayo: puno at picnic -----
+const radiusOf = m => { m.geometry.boundingSphere || m.geometry.computeBoundingSphere(); return m.geometry.boundingSphere.radius * Math.max(m.scale.x, m.scale.y, m.scale.z); };
+function lodGroup(x, z, far, roots) {
+  const small = [], cores = [], leaves = [];
+  for (const root of roots) if (root !== basketModel) root.traverse(o => {
+    if (o.isInstancedMesh) { o.userData.full = o.count; leaves.push(o); }
+    else if (o.isSprite || (o.isMesh && radiusOf(o) < 0.6)) small.push(o); // maliliit na detalye
+    else if (o.isMesh && crowns.includes(o.parent)) cores.push(o); // gitna ng puno: ito na lang ang dahon sa malayo
+  });
+  return { x, z, far, small: shuffle(small), cores, leaves, low: false, t: 0 }; // t: 0 = buo, 1 = simple
+}
+const picnicParts = scene.children.slice(picnicFrom);
+let lodList;
+function updateLOD(dt) {
+  lodList ||= [...treeSpots.map(([x, z, parts]) => lodGroup(x, z, 20, parts)), lodGroup(-7.3, 10.8, 18, picnicParts)];
+  for (const g of lodList) {
+    g.low = lite && Math.hypot(camera.position.x - g.x, camera.position.z - g.z) > g.far + (g.low ? -2 : 2);
+    const goal = g.low ? 1 : 0;
+    if (g.t === goal) continue;
+    g.t = goal ? Math.min(1, g.t + dt / 1.5) : Math.max(0, g.t - dt / 1.5); // paunti-unti, mga 2 segundo
+    const gone = Math.round(g.t * g.small.length), grow = Math.min(1, g.t * 1.5);
+    g.small.forEach((o, i) => o.visible = i >= gone);
+    for (const m of g.leaves) { m.count = Math.round((1 - g.t) * m.userData.full); m.visible = m.count > 0; }
+    for (const c of g.cores) c.scale.set(1 + 0.6 * grow, 1 + 0.8 * grow, 1 + 0.6 * grow);
+  }
+}
+
 // Leaves sway in the breeze; lamp glass is pale by day and warm at night
 const paneDay = new THREE.Color('#b9cdd3'), paneNight = new THREE.Color('#fff0b0');
 function updateScenery(t) {
@@ -1061,8 +1111,9 @@ function drawTv(g, step) {
   for (let y = 311; y > 16; y -= 33) lamps.push([16, y]);
   lamps.forEach(([x, y], i) => {
     const color = bulbColors[i % bulbColors.length], on = (i + step) % 3 !== 0;
-    g.save(); g.shadowColor = color; g.shadowBlur = on ? 22 : 0; g.globalAlpha = on ? 1 : 0.35;
-    g.fillStyle = color; g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill();
+    g.save(); g.fillStyle = color;
+    if (on) { g.globalAlpha = 0.3; g.beginPath(); g.arc(x, y, 15, 0, 7); g.fill(); } // liwanag sa paligid
+    g.globalAlpha = on ? 1 : 0.35; g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill();
     if (on) { g.fillStyle = '#ffffff'; g.beginPath(); g.arc(x - 2, y - 2, 2.5, 0, 7); g.fill(); }
     g.restore();
   });
@@ -1070,14 +1121,18 @@ function drawTv(g, step) {
 let tvStep = 0;
 const idleTexture = canvasTexture(1280, 720, g => { g.scale(2, 2); drawTv(g, 0); });
 setInterval(() => {
-  if (videoOn || document.hidden) return;
-  drawTv(idleTexture.image.getContext('2d'), ++tvStep);
+  if (videoOn || document.hidden || !tvQuad) return;
+  const xs = tvQuad.map(p => p[0]), ys = tvQuad.map(p => p[1]); // wala sa screen: huwag nang iguhit
+  if (Math.max(...xs) < 0 || Math.min(...xs) > innerWidth || Math.max(...ys) < 0 || Math.min(...ys) > innerHeight) return;
+  if (++tvStep % 2 && lite) return;
+  drawTv(idleTexture.image.getContext('2d'), tvStep);
   idleTexture.needsUpdate = true;
 }, 300);
 const panelMesh = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN.w, SCREEN.h), new THREE.MeshBasicMaterial({ map: idleTexture, fog: false }));
 panelMesh.position.set(0, screenMid, SCREEN.z);
 scene.add(panelMesh);
 const idleMaterial = panelMesh.material;
+panelMesh.material.onBeforeCompile = () => {}; // TV: laging malinaw
 const holeMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, opacity: 0, blending: THREE.NoBlending, fog: false });
 
 let audioCtx;
@@ -1346,7 +1401,7 @@ function readInput(dt) {
 const pos = player.position;
 let vy = 0, ground = null, joined = false, ws = null, myName = '', sent = 0, taken = [], pending = '', unread = 0, myId = 0, myColor = '', myTag = null, near = false, videoOn = false;
 const hud = document.getElementById('hud'), msg = document.getElementById('msg');
-function restart() { standT = sitT = restGoal = 0; myAnim.rest = 0; vault = null; pos.set(Math.random() * 8 - 4, 0, Math.random() * 8 - 4); vy = 0; yaw = 0; player.rotation.y = Math.PI; }
+function restart() { standT = sitT = restGoal = 0; myAnim.rest = 0; vault = null; checkpoint = null; pos.set(Math.random() * 8 - 4, 0, Math.random() * 8 - 4); vy = 0; yaw = 0; player.rotation.y = Math.PI; }
 
 const R = 0.4, H = 2.2;
 const overlaps = b => {
@@ -1722,7 +1777,9 @@ function drawPrompt(h, button, { goal, label, at }, dt) {
     h.at = at ? screenSpot(...at) : [parseFloat(button.style.left), parseFloat(button.style.top)];
   }
   if (!h.sprite.visible || !h.at) return;
-  const size = 0.7 * (0.45 + 0.55 * h.k) * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / innerHeight;
+  // lumiliit kasabay ng mundo pag naka-zoom out ang camera
+  const zoomScale = THREE.MathUtils.clamp(5 / camera.position.distanceTo(pos), 0.55, 1);
+  const size = 0.7 * zoomScale * (0.45 + 0.55 * h.k) * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / innerHeight;
   h.sprite.scale.set(h.w * size, 56 * size, 1);
   h.sprite.position.set(h.at[0] / innerWidth * 2 - 1, 1 - h.at[1] / innerHeight * 2, 0.5).unproject(camera);
   h.sprite.material.opacity = h.k;
@@ -1736,6 +1793,9 @@ function stand() {
 }
 // Ano ang pinakamalapit na magagawa: kunin ang basket, pinto, o umupo
 function target() {
+  if (ground?.balcony) return { kind: 'tele', label: 'Teleport pababa', at: ground.tele };
+  if (Math.hypot(pos.x - OBBY_SWITCH.x, pos.z - OBBY_SWITCH.z) < 2.5 && pos.y < 2)
+    return { kind: 'obby', label: obbyOn ? 'I-OFF ang Obby' : 'I-ON ang Obby', at: [OBBY_SWITCH.x, 1.7, OBBY_SWITCH.z] };
   if (basket.holder === null && Math.hypot(pos.x - basket.x, pos.z - basket.z) < 1.8 && Math.abs(pos.y - basket.y) < 1.5)
     return { kind: 'basket', label: 'Kunin ang basket', at: [basket.x, basket.y + 1.5, basket.z] };
   if (Math.hypot(pos.x - 17, pos.z + 5) < 2.4)
@@ -1749,7 +1809,9 @@ function doAct() {
   if (!joined) return;
   if (seat) return stand();
   const t = target();
-  if (t?.kind === 'bench') bench.open();
+  if (t?.kind === 'tele') teleportDown();
+  else if (t?.kind === 'obby') send({ type: 'obby', on: !obbyOn });
+  else if (t?.kind === 'bench') bench.open();
   else if (t?.kind === 'shop') buyParrot();
   else if (t?.kind === 'door') send({ type: 'door', open: !doorOpen });
   else if (t?.kind === 'basket') plankOn = false, send({ type: 'basket', action: 'take' });
@@ -2025,7 +2087,7 @@ stars.visible = false;
 sky.add(stars);
 const lamps = [[-3, -10], [3, -10], [-3, 5], [3, 5], [17, -8]].map(([x, z]) => {
   const l = new THREE.PointLight('#ffd27a', 0, 14);
-  l.position.set(x, 3, z); scene.add(l);
+  l.position.set(x, 3, z); l.visible = false; scene.add(l);
   return l;
 });
 let night = false;
@@ -2096,20 +2158,22 @@ function pixelArtHD(shade) {
   return t;
 }
 const noise = (x, y) => Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1;
-const sunFaceHD = pixelArtHD((dx, dy, r, x, y) => {
+let sunFaceHD, sunRaysHD, moonFaceHD;
+function makeSkyHD() {
+sunFaceHD = pixelArtHD((dx, dy, r, x, y) => {
   if (r > 15) return null;
   if (r > 13.8) return '#ff8a14';
   const v = r + (noise(x >> 1, y >> 1) - 0.5) * 2.4;
   return Math.hypot(dx + 3, dy + 3) < 5 ? '#fffef0' : v < 6.5 ? '#fff6a8' : v < 9.5 ? '#ffe862' : v < 12 ? '#ffd23c' : '#ffb326';
 });
-const sunRaysHD = pixelArtHD((dx, dy, r) => {
+sunRaysHD = pixelArtHD((dx, dy, r) => {
   const a = Math.atan2(dy, dx), long = Math.cos(a * 8), short = Math.cos(a * 8 + Math.PI);
   if (r > 8 && r < 16 && long > 0.55 + (r - 8) * 0.055) return r < 12 ? '#ffe04a' : '#ffad2e';
   if (r > 8 && r < 13 && short > 0.75 + (r - 8) * 0.04) return '#ffc636';
   return null;
 });
 const seas = [[-4, 1, 6], [2, 7, 4], [-1, -8, 3.5]];
-const moonFaceHD = pixelArtHD((dx, dy, r, x, y) => {
+moonFaceHD = pixelArtHD((dx, dy, r, x, y) => {
   if (r > 15) return null;
   const n = noise(x >> 1, y >> 1);
   let tone = 238 - (n > 0.82 ? 14 : 0);
@@ -2124,6 +2188,7 @@ const moonFaceHD = pixelArtHD((dx, dy, r, x, y) => {
   if (r > 14) tone -= 18;
   return `rgb(${tone - 8},${tone - 2},${Math.min(255, tone + 14)})`;
 });
+}
 const brightAt = [], brightTint = [];
 for (let i = 0; i < 70; i++) {
   const a = Math.random() * Math.PI * 2, u = 0.15 + Math.random() * 0.85, r = Math.sqrt(1 - u * u);
@@ -2186,7 +2251,7 @@ function paintSky() {
   scene.fog.color.lerp(goldAir, gold * 0.5);
   sky.material.uniforms.low.value.lerp(new THREE.Vector3(1, 0.74, 0.45), gold * 0.65);
   stars.material.transparent = true; stars.material.opacity = k; stars.visible = k > 0.01;
-  for (const l of lamps) l.intensity = 25 * k;
+  for (const l of lamps) { l.intensity = 25 * k; l.visible = k > 0; }
   for (const h of halos) { h.material.opacity = k; h.visible = k > 0.01; }
   swarm.material.opacity = k; swarm.visible = k > 0.01;
   // Dahan-dahang tumatawid ang araw at buwan sa langit
@@ -2253,6 +2318,10 @@ const [stopCamBtn, specterBtn, camFreezeBtn, hideBtn, camOffBtn] = ['⏸ Stop ca
   camMenu.append(b); return b;
 });
 camOffBtn.setAttribute('aria-label', 'Isara ang camera');
+// Specter button sa itaas, para sa lahat ng player
+const specterQuick = document.createElement('button');
+specterQuick.id = 'specterQuick'; specterQuick.type = 'button'; specterQuick.textContent = '👻'; specterQuick.hidden = true;
+specterQuick.setAttribute('aria-label', 'Specter camera');
 function hideUI(on) {
   if (on) { // ang pambalik ay nasa mismong dating puwesto ng camera menu
     const r = camMenu.getBoundingClientRect();
@@ -2268,6 +2337,7 @@ function syncCamMenu() {
   stopCamBtn.textContent = `⏸ Stop camera: ${camLock ? 'On' : 'Off'}`;
   stopCamBtn.setAttribute('aria-pressed', String(!!camLock));
   specterBtn.setAttribute('aria-pressed', String(!!camLock?.specter));
+  specterQuick.setAttribute('aria-pressed', String(!!camLock?.specter));
   camFreezeBtn.setAttribute('aria-pressed', String(!!camLock?.freeze));
 }
 const setCamLock = on => {
@@ -2299,8 +2369,7 @@ tap(camBtn, () => { bounce(camBtn, 0); setCamOpen(!camOpen); }); // nananatiling
 tap(stopCamBtn, () => { bounce(stopCamBtn, 0); setCamLock(!camLock); });
 // Pag pinatay ang Specter/Freeze at wala nang naka-on sa dalawa, patayin din ang Stop camera
 const releaseCam = () => { if (camLock && !camLock.specter && !camLock.freeze) setCamLock(false); else syncCamMenu(); };
-tap(specterBtn, () => {
-  bounce(specterBtn, 0);
+function toggleSpecter() {
   if (!camLock) setCamLock(true); // kailangang nakahinto muna ang camera
   camLock.specter = !camLock.specter;
   if (camLock.specter) { // magsimula sa mismong tinitingnan ngayon
@@ -2309,6 +2378,11 @@ tap(specterBtn, () => {
     pitch = camLock.pitch = Math.asin(THREE.MathUtils.clamp(-d.y, -1, 1));
   }
   releaseCam();
+}
+tap(specterBtn, () => { bounce(specterBtn, 0); toggleSpecter(); });
+tap(specterQuick, () => {
+  bounce(specterQuick, 0); toggleSpecter();
+  if (camLock?.specter) toast('👻 Joystick = lipad, ⬆️ taas, ⬇️ baba, hila sa screen = tingin');
 });
 tap(camFreezeBtn, () => { bounce(camFreezeBtn, 0); if (!camLock) setCamLock(true); camLock.freeze = !camLock.freeze; releaseCam(); });
 tap(hideBtn, () => hideUI(true));
@@ -2333,11 +2407,26 @@ function draggable(menu, title, key, bar) { // bar = sariling hawakan (kung mero
   bar.className = 'grab'; bar.textContent = title;
   let at = null, hold = null;
   try { const v = JSON.parse(localStorage.getItem(key)); if (Number.isFinite(v?.x) && Number.isFinite(v?.y)) at = v; } catch {}
+  // Laki ng menu: hinihila sa ⤡ sa baba, naaalala sa device
+  let size = null, pull = null;
+  try { const v = JSON.parse(localStorage.getItem(key + 'Size')); if (Number.isFinite(v?.w) && Number.isFinite(v?.h)) size = v; } catch {}
+  const grip = document.createElement('span');
+  grip.className = 'resize'; grip.textContent = '⤡'; grip.title = 'Hilahin para lakihan o liitan (i-double tap para ibalik)';
+  menu.append(grip);
+  const fit = () => {
+    if (!size || menu.hidden || !menu.offsetWidth) return;
+    const w = THREE.MathUtils.clamp(size.w, 170, innerWidth - menu.offsetLeft - 8);
+    const h = THREE.MathUtils.clamp(size.h, 120, innerHeight - menu.offsetTop - 8);
+    menu.classList.add('sized');
+    Object.assign(menu.style, { boxSizing: 'border-box', width: `${w}px`, minWidth: '0', maxWidth: 'none', height: `${h}px`, maxHeight: `${h}px` });
+  };
   const place = () => {
-    if (!at || menu.hidden || !menu.offsetWidth) return;
+    if (menu.hidden || !menu.offsetWidth) return;
+    if (!at) return fit();
     const x = THREE.MathUtils.clamp(at.x, 0, Math.max(0, innerWidth - menu.offsetWidth));
     const y = THREE.MathUtils.clamp(at.y, 0, Math.max(0, innerHeight - Math.min(menu.offsetHeight, 160)));
     Object.assign(menu.style, { left: `${x}px`, top: `${y}px`, right: 'auto', ...(menu.id !== 'director' && { width: 'max-content' }), maxWidth: 'calc(100vw - 16px)', maxHeight: `${innerHeight - y - 8}px` });
+    fit();
   };
   bar.addEventListener('pointerdown', e => {
     e.preventDefault();
@@ -2353,12 +2442,37 @@ function draggable(menu, title, key, bar) { // bar = sariling hawakan (kung mero
     hold = null;
     try { if (at) localStorage.setItem(key, JSON.stringify({ x: menu.offsetLeft, y: menu.offsetTop })); } catch {}
   });
+  grip.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    at = { x: menu.offsetLeft, y: menu.offsetTop }; // pirmi ang kaliwang taas habang nag-a-adjust
+    pull = { id: e.pointerId, x: e.clientX, y: e.clientY, w: menu.offsetWidth, h: menu.offsetHeight };
+    grip.setPointerCapture(e.pointerId);
+  });
+  grip.addEventListener('pointermove', e => {
+    if (pull?.id !== e.pointerId) return;
+    size = { w: pull.w + e.clientX - pull.x, h: pull.h + e.clientY - pull.y };
+    place();
+  });
+  for (const type of ['pointerup', 'pointercancel']) grip.addEventListener(type, () => {
+    if (!pull) return;
+    pull = null;
+    if (!size) return;
+    size = { w: menu.offsetWidth, h: menu.offsetHeight };
+    try { localStorage.setItem(key + 'Size', JSON.stringify(size)); localStorage.setItem(key, JSON.stringify(at)); } catch {}
+  });
+  grip.addEventListener('dblclick', () => {
+    size = null;
+    menu.classList.remove('sized');
+    for (const p of ['boxSizing', 'width', 'minWidth', 'maxWidth', 'height', 'maxHeight']) menu.style[p] = '';
+    try { localStorage.removeItem(key + 'Size'); } catch {}
+    place();
+  });
   menu.addEventListener('pointerdown', () => toFront(menu), true);
   let shown = false;
   new ResizeObserver(() => { // pati pag binuksan o lumaki ang menu
     if (!shown && menu.offsetWidth) toFront(menu);
     shown = !!menu.offsetWidth;
-    place();
+    requestAnimationFrame(place);
   }).observe(menu);
   addEventListener('resize', place);
 }
@@ -2373,7 +2487,66 @@ const setMore = open => {
 setMore(false);
 tap(moreBtn, () => setMore(moreBox.hidden));
 moreBox.append(freezeBtn, farBtn, pingTagBtn, noPingBtn, botBtn);
-modMenu.append(camBtn, nightBtn, moreBtn, moreBox);
+// Frustum culling (pang-test, first person lang): On = hindi dino-draw ang wala sa paningin (default ng three.js)
+const cullBtn = document.createElement('button'), cullInfo = document.createElement('div');
+cullBtn.type = 'button'; cullBtn.textContent = '✂️ Frustum culling'; cullBtn.className = 'switch';
+cullBtn.setAttribute('role', 'switch'); cullBtn.setAttribute('aria-checked', 'true');
+cullInfo.style.cssText = 'position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 56px);translate:-50% 0;z-index:5;padding:4px 10px;border-radius:8px;background:#0009;color:#fff;font-size:12px;white-space:nowrap;pointer-events:none';
+cullInfo.hidden = true; document.body.append(cullInfo);
+let culling = true, cullOff = false, cullAt = 0;
+tap(cullBtn, () => { bounce(cullBtn, 0); culling = !culling; setSwitch(cullBtn, culling); cullAt = 0; });
+function updateCulling(now, first) {
+  const off = first && !culling;
+  if (off !== cullOff || (off && now >= cullAt)) { // inuulit habang off, para sa mga bagong object
+    cullOff = off; cullAt = now + 500;
+    scene.traverse(o => {
+      o.userData.culled ??= o.frustumCulled;
+      o.frustumCulled = off ? false : o.userData.culled;
+    });
+  }
+}
+function showCulling(first) {
+  cullInfo.hidden = !first || modBtn.hidden || document.body.classList.contains('nohud');
+  if (!cullInfo.hidden) cullInfo.textContent = `Culling ${culling ? 'ON' : 'OFF'} · ${renderer.info.render.calls} draws · ${Math.round(renderer.info.render.triangles / 1000)}k tris`;
+}
+// Video sticker: si Marvin ang nag-a-upload, lahat ang makakagamit sa Emote
+const stickerBtn = document.createElement('button'), stickerOff = document.createElement('button'), stickerFile = document.createElement('input');
+stickerBtn.type = stickerOff.type = 'button';
+stickerBtn.textContent = '🖼️ Upload sticker (.webp)'; stickerOff.textContent = '🗑️ Tanggalin ang sticker'; stickerOff.hidden = true;
+stickerFile.type = 'file'; stickerFile.accept = 'image/webp,.webp'; stickerFile.hidden = true;
+// "click" at hindi tap(): ayaw bumukas ng file picker sa phone pag pointerdown
+stickerBtn.addEventListener('click', () => stickerFile.click());
+stickerFile.addEventListener('change', () => {
+  const file = stickerFile.files[0];
+  stickerFile.value = '';
+  if (!file) return;
+  if (file.size > MAX_BYTES) return toast(`Masyadong malaki (${Math.round(file.size / 1024)} KB). Hanggang 1024 KB lang.`);
+  const reader = new FileReader();
+  reader.onload = () => {
+    const data = `data:image/webp;base64,${reader.result.slice(reader.result.indexOf(',') + 1)}`;
+    if (!data.includes(',UklGR')) return toast('Hindi WebP ang file na iyan.');
+    saveSticker(data);
+    send({ type: 'sticker', data });
+  };
+  reader.readAsDataURL(file);
+});
+tap(stickerOff, () => { bounce(stickerOff, 0); saveSticker(''); send({ type: 'sticker', data: '' }); });
+// Kopya sa device ni Marvin: ibabalik kung nabura ng server (hal. nag-restart ang Render)
+function saveSticker(data) { try { localStorage.setItem('myStickerCopy', data); } catch {} }
+function setSticker(data) {
+  const slot = document.querySelector('[data-emote="sticker"]'), img = slot.firstElementChild;
+  stickers.set(data);
+  slot.classList.toggle('blank', !data);
+  slot.setAttribute('aria-label', data ? 'Sticker' : 'Sticker (wala pa)');
+  if (data) img.src = data; else img.removeAttribute('src');
+  img.hidden = !data; stickerOff.hidden = !data;
+  if (!data && myName.toLowerCase() === 'marvin') {
+    let copy = '';
+    try { copy = localStorage.getItem('myStickerCopy') || ''; } catch {}
+    if (copy) send({ type: 'sticker', data: copy });
+  }
+}
+modMenu.append(camBtn, nightBtn, cullBtn, moreBtn, moreBox); // wala na sa menu ang upload/tanggal ng sticker
 draggable(modMenu, 'Mod Menu', 'modMenuAt');
 draggable(camMenu, 'Camera', 'camMenuAt');
 for (const [button, key] of [[freezeBtn, 'freeze'], [farBtn, 'far'], [noPingBtn, 'noping'], [botBtn, 'bot']])
@@ -2383,6 +2556,8 @@ const bounce = (el, turn) => el.animate([{ scale: 1 }, { scale: 0.8, rotate: `${
 tap(modBtn, () => { bounce(modBtn, 360); modMenu.hidden = !modMenu.hidden; });
 tap(nightBtn, () => { bounce(nightBtn, 0); send({ type: 'night' }); });
 
+const stickers = createStickers({ camera, view, bodyOf: id => joined ? (id === myId ? player : others.get(id)?.body) : null });
+const customs = createCustomEmotes({ send: m => send(m), tap: (...a) => tap(...a), toast: t => toast(t), modMenu, draggable, stickers });
 // ----- Multiplayer -----
 const others = new Map();
 shopSign();
@@ -2392,6 +2567,7 @@ friendsBtn.id = 'friendsBtn'; friendsBtn.type = 'button'; friendsBtn.textContent
 friendsBtn.setAttribute('aria-label', 'Friends');
 friendsList.id = 'friendsList'; friendsList.hidden = true;
 $('corner').prepend(friendsBtn);
+friendsBtn.after(specterQuick);
 document.body.append(friendsList);
 let watching = null, friendsKey = '';
 // "Show ping" sa menu: nasa friends list. "Show ping" sa mod menu: nasa taas ng pangalan.
@@ -2503,11 +2679,29 @@ function stackBubble(body, a, hasPing) {
   if (performance.now() > s.userData.until) return dropBubble(body);
   s.position.y = a.bubble ? (face ? 4.45 : 3.6) + up : hasPing ? 3.45 : 3;
 }
+// Low-res sa malayo: naka-off sa simula; binabawasan din ang anisotropic filtering (mabigat sa phone)
+let farTex = false;
+try { farTex = localStorage.getItem('farTex') === '1'; } catch {}
+function applyFarTex() {
+  farLow.value = farTex ? 1 : 0;
+  scene.traverse(o => {
+    for (const m of [o.material].flat()) {
+      const t = m?.map;
+      if (!t) continue;
+      t.userData.aniso ??= t.anisotropy;
+      const want = farTex ? 1 : t.userData.aniso;
+      if (t.anisotropy !== want) { t.anisotropy = want; t.needsUpdate = true; }
+    }
+  });
+}
+
 // Graphics: low (default) o medium; high ay coming soon
 let graphics = 'low', leafSize = 1;
 try { if (localStorage.getItem('graphics') === 'medium') graphics = 'medium'; } catch {}
 const gfxButtons = document.querySelectorAll('[data-gfx]');
+let hdReady = false;
 function applyGraphics() {
+  if (graphics === 'medium' && !hdReady) { hdReady = true; makeTreeHD(); buildHouseHD(); makeSkyHD(); }
   const med = graphics === 'medium', size = med ? 1.2 : 1;
   for (const [m, map] of treeSkins) m.map = !med ? map : map === bark ? barkHD : coreHD;
   for (const [m, low, high] of houseSkins) { m.map = med ? high : low; m.needsUpdate = true; }
@@ -2524,6 +2718,7 @@ function applyGraphics() {
   sunBody.meshes[1].material.map = med ? sunFaceHD : sunFace;
   moonBody.meshes[0].material.map = med ? moonFaceHD : moonFace;
   paintSky();
+  applyFarTex(); // para sa mga bagong HD texture
   for (const b of gfxButtons) b.setAttribute('aria-checked', String(b.dataset.gfx === graphics));
 }
 for (const b of gfxButtons) b.addEventListener('click', () => {
@@ -2532,6 +2727,34 @@ for (const b of gfxButtons) b.addEventListener('click', () => {
   applyGraphics();
 });
 applyGraphics();
+
+// Bawas-lag: naka-off sa simula; naaalala ang pinili sa device
+let lite = false;
+try { lite = localStorage.getItem('lite') === '1'; } catch {}
+function applyLite() {
+  setSwitch($('liteBtn'), lite);
+  document.body.classList.toggle('lite', lite);
+  renderer.setPixelRatio(lite ? Math.min(devicePixelRatio, 1) : Math.min(devicePixelRatio, matchMedia('(pointer: coarse)').matches ? 1.5 : 2));
+  shadowEvery = lite ? 3 : 2; shadowFrame = 0;
+  const size = lite ? 512 : 1024;
+  if (sun.shadow.mapSize.x !== size) {
+    sun.shadow.mapSize.set(size, size);
+    sun.shadow.map?.dispose(); sun.shadow.map = null;
+  }
+}
+applyLite();
+$('liteBtn').addEventListener('click', () => {
+  lite = !lite;
+  try { localStorage.setItem('lite', lite ? '1' : '0'); } catch {}
+  applyLite();
+});
+
+setSwitch($('farTexBtn'), farTex);
+$('farTexBtn').addEventListener('click', () => {
+  farTex = !farTex;
+  try { localStorage.setItem('farTex', farTex ? '1' : '0'); } catch {}
+  setSwitch($('farTexBtn'), farTex); applyFarTex();
+});
 
 let showNames = true;
 try { showNames = localStorage.getItem('showNames') !== '0'; } catch {}
@@ -2591,8 +2814,129 @@ function addOther(p) {
   others.set(p.id, { body, t: p, anim: newAnim() });
 }
 // Walang Node server (hal. InfinityFree): ang server ay tumatakbo sa loob ng browser
-const makeSocket = OFFLINE ? (await import('./offline.js')).localSocket
-  : () => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+// Obby Challenge: switch sa (12, 9), talunan na block pataas
+const OBBY_SWITCH = { x: 12, z: 9 };
+box(0.7, 1, 0.7, '#475569', OBBY_SWITCH.x, 0.5, OBBY_SWITCH.z);
+const obbyKnob = box(0.45, 0.2, 0.45, '#ef4444', OBBY_SWITCH.x, 1.1, OBBY_SWITCH.z);
+solids.push([OBBY_SWITCH.x, OBBY_SWITCH.z, 0.35, 0.35]);
+const obbySign = nameTag('🧱 OBBY SWITCH');
+obbySign.position.set(OBBY_SWITCH.x, 2.8, OBBY_SWITCH.z); scene.add(obbySign);
+// x, z, taas ng ibabaw, lapad
+const COURSE = [[15, 10, 1], [17.4, 10, 2], [19.8, 10, 3], [22.2, 10, 4], [24.6, 11, 4.5], [25, 13.6, 5.5],
+  [25, 16, 6.5, 1], [22.6, 17, 7, 1], [20, 17, 8, 1], [17.6, 17.5, 9, 0.8], [15.6, 19, 9.5, 0.8],
+  [15.5, 21.6, 10.5, 0.8], [18, 22.5, 11.5, 0.8], [21, 22.5, 12, 2.4]];
+const obbyBlocks = COURSE.map(([x, z, top, w = 1.4], i) => {
+  const goal = i === COURSE.length - 1;
+  const mesh = box(w, 0.5, w, goal ? '#facc15' : ['#ef4444', '#f97316', '#22c55e', '#3b82f6', '#a855f7'][i % 5], x, top - 0.25, z);
+  scene.remove(mesh);
+  return { mesh, w, d: w, h: 0.5, goal, level: 1, step: i + 1 };
+});
+// Balcony sa finish line, may harang at teleport pad pababa
+function obbyPart(w, h, d, color, x, y, z, extra) {
+  const mesh = box(w, h, d, color, x, y, z);
+  scene.remove(mesh);
+  const part = { mesh, w, d, h, ...extra };
+  obbyBlocks.push(part);
+}
+const TELE1 = [25.8, 14, 22.5];
+obbyPart(5, 0.5, 4, '#b7794b', 24.7, 11.75, 22.5, { goal: true, balcony: true, level: 1, tele: TELE1, spawn: [24.7, 12, 22.5] });
+obbyPart(5, 1, 0.2, '#f8fafc', 24.7, 12.5, 20.6); // bukas ang south side: daan papuntang Level 2
+obbyPart(0.2, 1, 3.6, '#f8fafc', 27.1, 12.5, 22.5);
+obbyPart(1.4, 0.12, 1.4, '#22d3ee', 25.8, 12.06, 22.5, { goal: true, balcony: true, level: 1, tele: TELE1, spawn: [24.7, 12, 22.5] });
+// Level 2 at 3: tuloy sa ere mula sa balcony ng naunang level. x, z, taas ng ibabaw
+const EXTRA = [
+  { level: 2, w: 1.1, colors: ['#38bdf8', '#f472b6'], end: [4.5, 33.5, 20],
+    path: [[24.7, 27, 13], [24.7, 30, 14], [23, 32.5, 15], [20.2, 33.5, 16], [17.2, 33.5, 17], [14.2, 32.5, 17.5], [11.2, 33.5, 18.5], [8.2, 33.5, 19.5]] },
+  { level: 3, w: 0.8, colors: ['#ef4444', '#7c3aed'], end: [-16, 19.8, 29],
+    path: [[0.8, 33.5, 21], [-2.4, 32, 22], [-5.8, 33.5, 23], [-9.2, 32, 24], [-12.6, 33.5, 24.5], [-16, 33, 25.5], [-18, 30, 26.5], [-18, 26.5, 27.5], [-16, 23.5, 28.5]] },
+];
+const STEPS = [COURSE.length];
+for (const { level, w, colors, end: [ex, ez, top], path } of EXTRA) {
+  path.forEach(([x, z, y], i) => obbyPart(w, 0.5, w, colors[i % 2], x, y - 0.25, z, { level, step: i + 1 }));
+  STEPS.push(path.length + 1);
+  const home = { balcony: true, level, step: path.length + 1, goal: true, tele: [ex, top + 2, ez], spawn: [ex, top, ez] };
+  obbyPart(4, 0.5, 4, '#facc15', ex, top - 0.25, ez, home);
+  obbyPart(1.2, 0.12, 1.2, '#22d3ee', ex, top + 0.06, ez - 1.2, home);
+}
+let obbyOn = false, obbyWon = false;
+// Quest sa gilid ng screen
+let obbyBest = [0, 0, 0], obbyDone = 0, checkpoint = null, questOwner = ''; // hindi sine-save: bawat player, simula sa zero
+function resetQuest() { obbyBest = [0, 0, 0]; obbyDone = 0; checkpoint = null; obbyWon = false; paintQuest(); }
+const quest = document.createElement('aside');
+quest.hidden = true;
+quest.style.cssText = 'position:fixed;left:12px;top:110px;z-index:3;width:170px;padding:6px 12px;border:0;border-radius:14px;background:#1b2442ee;color:#fff;font:500 11px/1.35 Fredoka,sans-serif;pointer-events:none';
+quest.innerHTML = '<b>🎯 Lobby Game</b><span style="display:block"></span>';
+document.body.append(quest);
+const questList = quest.querySelector('span');
+const levelLine = (i) => `${i < obbyDone ? '✅' : i > obbyDone ? '🔒' : '▶'} Level ${i + 1}${i === obbyDone ? `: ${Math.round(obbyBest[i] / STEPS[i] * 100)}%` : ''}`;
+function paintQuest() {
+  questList.innerHTML = STEPS.map((n, i) => `<span style="display:block;margin-top:3px">${levelLine(i)}</span>` +
+    (i === obbyDone ? `<progress max="${n}" value="${obbyBest[i]}" style="display:block;width:100%;height:8px;accent-color:#22c55e"></progress>` : '')).join('');
+}
+paintQuest();
+function paintObby() { obbyKnob.material.color.set(obbyOn ? '#22c55e' : '#ef4444'); }
+function setObby(on) {
+  if (on === obbyOn) return;
+  obbyOn = on; resetQuest();
+  for (const b of obbyBlocks) {
+    if (on) { scene.add(b.mesh); blocks.push(b); }
+    else { scene.remove(b.mesh); blocks.splice(blocks.indexOf(b), 1); }
+  }
+  paintObby();
+}
+paintObby();
+function teleportDown() {
+  checkpoint = null;
+  pos.set(OBBY_SWITCH.x + 1.4, 0, OBBY_SWITCH.z); vy = 0; ground = null;
+  toast('🌀 Nakababa ka na!');
+}
+const headBar = nameTag('');
+headBar.visible = false; headBar.renderOrder = 22; headBar.material.depthTest = false; scene.add(headBar);
+let headText = '';
+function paintHeadBar() {
+  const near = joined && obbyOn && player.visible && (Math.hypot(pos.x - OBBY_SWITCH.x, pos.z - OBBY_SWITCH.z) < 5 ||
+    obbyBlocks.some(b => Math.hypot(pos.x - b.mesh.position.x, pos.z - b.mesh.position.z) < 6 && Math.abs(pos.y - b.mesh.position.y) < 6));
+  headBar.visible = near;
+  if (!near) return;
+  headBar.position.set(pos.x, pos.y + 3.6, pos.z);
+  const i = Math.min(obbyDone, STEPS.length - 1), done = obbyDone === STEPS.length, part = done ? 1 : obbyBest[i] / STEPS[i];
+  const text = done ? '👑 Tapos lahat!' : `Level ${i + 1}: ${Math.round(part * 100)}%`;
+  if (text === headText) return;
+  headText = text;
+  const map = headBar.material.map, g = map.image.getContext('2d');
+  g.clearRect(0, 0, 256, 64);
+  g.fillStyle = '#fff'; g.font = 'bold 28px sans-serif'; g.textAlign = 'center';
+  g.lineWidth = 6; g.lineJoin = 'round'; g.strokeStyle = '#14213d'; g.strokeText(text, 128, 30, 240); g.fillText(text, 128, 30, 240);
+  g.fillStyle = '#475569'; g.fillRect(12, 40, 232, 14);
+  g.fillStyle = '#22c55e'; g.fillRect(12, 40, 232 * part, 14);
+  map.needsUpdate = true;
+}
+function updateObby() {
+  if (questOwner !== myName) { questOwner = myName; resetQuest(); }
+  quest.hidden = !joined || !obbyOn;
+  paintHeadBar();
+  if (!joined || !obbyOn) { checkpoint = null; return; }
+  const i = ground?.level - 1; // NaN kapag hindi obby block
+  if (i <= obbyDone) {
+    if (ground.spawn) checkpoint = ground.spawn;
+    if (ground.step > obbyBest[i]) { obbyBest[i] = ground.step; paintQuest(); }
+    if (ground.goal && i === obbyDone) {
+      obbyDone++; obbyBest[i] = STEPS[i]; paintQuest();
+      toast(obbyDone < STEPS.length ? `🏆 Tapos ang Level ${obbyDone}! Bukas na ang Level ${obbyDone + 1}` : '👑 Natapos mo ang lahat ng Obby level!');
+    }
+  }
+  // Nahulog mula Level 2/3: balik sa huling balcony
+  if (checkpoint && pos.y < checkpoint[1] - 4) { pos.set(...checkpoint); vy = 0; ground = null; toast('↩️ Balik sa checkpoint'); }
+}
+
+// May server pero walang koneksyon: sa browser muna tatakbo, tapos babalik pag online na
+let localSocket = OFFLINE ? (await import('./offline.js')).localSocket : null;
+let useLocal = OFFLINE, failures = 0, lastHeard = performance.now();
+const serverSocket = () => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+const makeSocket = () => useLocal ? localSocket() : serverSocket();
+function clearOthers() {
+  for (const [id, o] of others) if (id > 0) { scene.remove(o.body); others.delete(id); }
+}
 function connect() {
   ws = makeSocket();
   ws.onopen = () => {
@@ -2600,7 +2944,10 @@ function connect() {
     if (joined || pending) send({ type: 'join', name: myName || pending });
     else note.textContent = 'Pumili o mag-type ng pangalan.';
   };
+  lastHeard = performance.now();
   ws.onmessage = e => {
+    lastHeard = performance.now();
+    if (!useLocal) failures = 0;
     const m = JSON.parse(e.data);
     if (m.type === 'pong') {
       if (pingOff) return;
@@ -2611,12 +2958,16 @@ function connect() {
     if (m.type === 'mods') {
       farSound = m.far; volumeSent = 0;
       setSwitch(farBtn, farSound);
-      pingOff = !!m.noPing; setSwitch(noPingBtn, pingOff); pingLabel.hidden = pingOff;
-      if (pingOff) { showPing(null); for (const o of others.values()) delete o.t.ping; }
+      pingOff = !!m.noPing; setSwitch(noPingBtn, pingOff);
+      showPing(null);
+      if (pingOff) { for (const o of others.values()) delete o.t.ping; }
       labelPings(); updatePingTags();
       return;
     }
     if (m.type === 'names') return markTaken(m.names);
+    if (m.type === 'sticker') return setSticker(m.data);
+    if (m.type === 'custom') return customs.set(m.item);
+    if (m.type === 'customdel') return customs.remove(m.cid);
     if (m.type === 'joined') return enter(m.name);
     if (m.type === 'denied') return denied(m.name);
     if (m.type === 'event') return toast(m.text);
@@ -2624,6 +2975,7 @@ function connect() {
     if (m.type === 'video') return setVideo(m);
     if (m.type === 'title') return showSong(m.title);
     if (m.type === 'sky') return setSky(m.at, m.frozen);
+    if (m.type === 'obby') { setObby(m.on); return; }
     if (m.type === 'door') return doorForce = m.force;
     if (m.type === 'basket') return basket = m;
     if (m.type === 'planks') return setPlanks(m.list);
@@ -2659,13 +3011,28 @@ function connect() {
     for (const [id, o] of others) if (id > 0 && !seen.has(id)) { scene.remove(o.body); others.delete(id); }
     updatePingTags();
   };
-  ws.onclose = () => { showPing(null); dropPeers(); msg.textContent = 'Nawala ang koneksyon. Kumokonekta ulit...'; msg.hidden = false; setTimeout(connect, 2000); };
+  ws.onclose = async () => {
+    if (!OFFLINE && (++failures >= 2 || !navigator.onLine)) {
+      try {
+        localSocket ??= (await import('./offline.js')).localSocket;
+        useLocal = true; clearOthers(); dropPeers(); showPing(null);
+        return connect();
+      } catch {} // hindi pa naka-cache ang offline.js
+    }
+    showPing(null); dropPeers(); msg.textContent = 'Nawala ang koneksyon. Kumokonekta ulit...'; msg.hidden = false; setTimeout(connect, 2000); };
 }
 const NAMES = ['Marvin', 'Jaymart', 'Lhyra', 'Aubrey', 'Trixie', 'Andrea', 'Alfred', 'Ernie', 'Paul', 'Khiester'];
 const login = $('login'), chat = $('chat'), say = $('say'), own = $('own'), note = $('note'),
   toggle = $('toggle'), dot = $('dot'), bar = $('bar'), mic = $('mic'), speaker = $('speaker');
 const post = m => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
+let emotedAt = 0;
 const send = m => {
+  if (m.type === 'emote') { // sa sarili: play agad, tapos ipaalam sa server (para sa iba)
+    if (!joined || performance.now() - emotedAt < 1050) return;
+    emotedAt = performance.now();
+    playEmote(myId, m.emote);
+    return post(m);
+  }
   // Si BaLiw at ang "friend on": dito sa browser muna pinapagalaw (tingnan ang bots.js)
   const local = m.type === 'friend' || (m.type === 'mod' && m.key === 'bot');
   if (!local) return post(m);
@@ -2675,14 +3042,60 @@ const send = m => {
 };
 // Ping indicator sa taas-kaliwa
 const pingLabel = document.createElement('span'), hudText = document.createElement('span');
-pingLabel.style.marginRight = '10px';
-hud.replaceChildren(pingLabel, hudText);
+const fpsLabel = document.createElement('span');
+hudText.style.marginRight = pingLabel.style.marginRight = '10px';
+hud.replaceChildren(hudText, pingLabel, fpsLabel);
+let showFps = true, frames = 0, fpsFrom = performance.now();
+try { showFps = localStorage.getItem('showFps') !== '0'; } catch {}
+fpsLabel.hidden = !showFps;
+fpsLabel.textContent = '-- FPS';
+setSwitch($('fpsBtn'), showFps);
+$('fpsBtn').addEventListener('click', () => {
+  showFps = !showFps; fpsLabel.hidden = !showFps; setSwitch($('fpsBtn'), showFps);
+  try { localStorage.setItem('showFps', showFps ? '1' : '0'); } catch {}
+});
+function countFrame(now) {
+  frames++;
+  if (now - fpsFrom < 500) return;
+  fpsLabel.textContent = `${Math.round(frames * 1000 / (now - fpsFrom))} FPS`;
+  frames = 0; fpsFrom = now;
+}
+const isOffline = () => !navigator.onLine || (!OFFLINE && useLocal);
 function showPing(ms) {
+  const off = isOffline();
+  pingLabel.hidden = pingOff && !off; // kita pa rin ang Offline kahit naka-off ang ping
+  if (off) {
+    pingLabel.textContent = '📴 Offline';
+    pingLabel.style.color = '#fb923c';
+    return;
+  }
   pingLabel.textContent = `📶 ${ms ?? '--'} ms`;
   pingLabel.style.color = ms === null ? '#9ca3af' : ms < 100 ? '#4ade80' : ms < 200 ? '#facc15' : '#f87171';
 }
 showPing(null);
 setInterval(() => pingOff || send({ type: 'ping', t: performance.now() }), 2000);
+addEventListener('offline', () => showPing(null));
+addEventListener('online', () => showPing(null));
+// Naputol ang internet pero hindi pa nagsasara ang socket
+setInterval(() => {
+  if (useLocal || navigator.onLine || !ws?.onclose || performance.now() - lastHeard < 6000) return;
+  const lost = ws.onclose;
+  ws.onmessage = ws.onclose = null; ws.close(); lost();
+}, 2000);
+// Habang offline sa server version: subukang bumalik sa server
+setInterval(() => {
+  if (OFFLINE || !useLocal || !navigator.onLine) return;
+  const test = serverSocket();
+  const timer = setTimeout(() => test.close(), 4000);
+  test.onopen = () => {
+    clearTimeout(timer); test.close();
+    if (!useLocal) return;
+    post({ type: 'leave' });
+    ws.onmessage = ws.onclose = null;
+    useLocal = false; failures = 0; clearOthers(); dropPeers(); showPing(null); connect();
+  };
+}, 5000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 const isTaken = name => taken.includes(name.toLowerCase());
 function replay(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
 function ask(name) {
@@ -2884,7 +3297,19 @@ function openPanel(which) {
 }
 // Phones send no "click" for a second finger while the joystick is held, so react to the touch itself
 function tap(button, action) {
-  button.addEventListener('pointerdown', e => { e.preventDefault(); action(); });
+  // Sa loob ng scrollable na menu: pag-angat ng daliri, para hindi mapindot habang nag-i-scroll
+  const inMenu = () => button.closest('#modMenu, #camMenu, #director, #customMenu');
+  let held = null;
+  button.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (inMenu()) held = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    else action();
+  });
+  button.addEventListener('pointerup', e => {
+    if (held?.id === e.pointerId && Math.hypot(e.clientX - held.x, e.clientY - held.y) < 10) action();
+    held = null;
+  });
+  button.addEventListener('pointercancel', () => held = null);
   button.addEventListener('click', e => { if (e.detail === 0) { button.blur(); action(); } });
 }
 for (const [button, panel] of panels) tap(button, () => openPanel(panel));
@@ -2923,6 +3348,13 @@ function playEmote(id, emote) {
   const mine = id === myId, o = others.get(id);
   if (!mine && !o) return;
   const body = mine ? player : o.body, a = mine ? myAnim : o.anim;
+  customs.stop(id);
+  if (emote === 'sticker' || emote.startsWith('c:')) { // walang galaw ng katawan, sticker lang sa taas
+    if (a.bubble) { body.remove(a.bubble); a.bubble = null; }
+    a.emoteT = 0;
+    return emote === 'sticker' ? stickers.play(id) : customs.play(id, Number(emote.slice(2)));
+  }
+  stickers.stop(id);
   if (a.bubble) body.remove(a.bubble);
   if (a.w < 0.02) a.point = emote === 'point' ? 1 : 0;
   a.emote = emote; a.emoteT = emote === 'lol' ? 2.8 : 1.8;
@@ -2973,17 +3405,18 @@ function showSong(title) {
   if (title) songName.textContent = title;
   clearTimeout(songTimer);
   np.classList.remove('mini');
-  songTimer = setTimeout(() => np.classList.add('mini'), 6000);
+  songTimer = setTimeout(() => np.classList.add('mini'), Math.max(6000, songName.textContent.length * 120));
   if (title) np.animate([{ transform: 'translateY(-80px) scale(.5)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 600, easing: 'cubic-bezier(.3,1.6,.5,1)' });
 }
 // Pindot sa disk o sa Control: bukas/sara ang pause at timeline
 // Sa kanan ng pangalan; pag masikip (patayo ang phone), sa ilalim ng mga button
 function placeSong() {
   const name = hud.getBoundingClientRect(), right = $('corner').getBoundingClientRect().left;
-  const fits = right - name.right >= 110;
-  np.style.left = `${fits ? name.right + 8 : 12}px`;
+  const fits = right - name.right >= 170;
+  const left = fits ? name.right + 8 : quest.hidden ? 12 : 190; // iwas sa quest panel
+  np.style.left = `${left}px`;
   np.style.top = `${fits ? name.top : 120}px`;
-  np.style.setProperty('--title', `${Math.max(40, Math.min(220, (fits ? right - name.right - 80 : 220)))}px`);
+  np.style.setProperty('--title', `${Math.max(100, Math.min(340, (fits ? right : innerWidth) - left - 70))}px`);
 }
 song.addEventListener('click', () => {
   song.blur();
@@ -2993,7 +3426,7 @@ song.addEventListener('click', () => {
 // Control: pause at timeline
 const controlBtn = $('controlBtn'), ctrl = $('ctrl'), pauseBtn = $('pauseBtn'), seekBar = $('seekBar'), timeText = $('timeText');
 const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-let controlOpen = false;
+let controlOpen = false, songPlaced = 0;
 controlBtn.addEventListener('click', () => {
   controlBtn.blur(); controlOpen = !controlOpen;
   if (controlOpen) setTimeout(() => ctrl.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 80);
@@ -3018,7 +3451,8 @@ function updateControl() {
   if (!menuOpen) controlOpen = false; // sa tapat lang ng TV may control
   np.hidden = !joined || !(videoKey || controlOpen);
   np.classList.toggle('paused', !videoOn || videoPaused);
-  if (!np.hidden) placeSong();
+  if (np.hidden) songPlaced = 0;
+  else if (performance.now() - songPlaced > 300) { songPlaced = performance.now(); placeSong(); }
   ctrl.hidden = !controlOpen;
   controlBtn.textContent = controlOpen ? 'v Mga kontrol' : '> Mga kontrol';
   controlBtn.setAttribute('aria-expanded', controlOpen);
@@ -3223,7 +3657,8 @@ document.head.appendChild(document.createElement('style')).textContent = '#dock 
 
 connect();
 
-let baseFov;
+let baseFov, bulbAt = 0;
+const goalSpot = new THREE.Vector3();
 function update(dt) {
   const input = readInput(dt);
   if (camLock?.specter) flySpecter(input, dt);
@@ -3311,6 +3746,7 @@ function update(dt) {
     else slideAlong(b, ox, oz); // hit the side of a block
   }
   jumpPressed = restartPressed = false;
+  updateObby();
   const inside = Math.abs(pos.x - 17) < 3.35 && Math.abs(pos.z + 8) < 3;
   if (inside && pos.y > 1.4) { pos.y = 1.4; vy = Math.min(vy, 0); }
   if (!SEATS.some(([x, z]) => Math.hypot(pos.x - x, pos.z - z) < 1.4)) sitArmed = true;
@@ -3361,7 +3797,7 @@ function update(dt) {
   promptText(act, todo?.label ?? '');
 
   for (const o of others.values()) {
-    const goal = new THREE.Vector3(o.t.x, o.t.y, o.t.z);
+    const goal = goalSpot.set(o.t.x, o.t.y, o.t.z);
     const far = Math.hypot(goal.x - o.body.position.x, goal.z - o.body.position.z) > 0.15;
     o.body.position.lerp(goal, ease(12, dt));
     turn(o.body, o.t.r, dt);
@@ -3396,7 +3832,7 @@ function update(dt) {
     camera.position.set(pos.x, pos.y + (seat ? 1.7 : 1.95 - eye), pos.z);
     camera.lookAt(pos.x - fx, camera.position.y - fy, pos.z - fz);
   }
-  updateViewHand(joined && !player.visible && !camLock && !seat && (plankOn || myAnim.swing > 0));
+  updateViewHand(joined && !player.visible && !camLock && !seat && plankOn);
   refreshFriends();
   if (input.x || input.z) watching = null; // walking brings the view back to you
   const friend = others.get(watching);
@@ -3431,7 +3867,7 @@ function update(dt) {
   player.traverse(o => { if (o.material) { o.material.transparent = true; o.renderOrder = 21; } });
   stepNight(dt);
   stepSky();
-  blinkBulbs(performance.now() / 1000);
+  if (performance.now() - bulbAt > 80) { bulbAt = performance.now(); blinkBulbs(bulbAt / 1000); }
   updateScenery(performance.now() / 1000);
   waterTime.value = performance.now() / 1000; waterNight.value = dayMix;
   sky.position.copy(camera.position);
@@ -3439,8 +3875,11 @@ function update(dt) {
   sun.position.set(pos.x + 12, pos.y + 22, pos.z + 14);
   sun.target.position.copy(pos);
   modBtn.hidden = !joined || myName.toLowerCase() !== 'marvin';
-  if (modBtn.hidden) { modMenu.hidden = true; if (camOpen) setCamOpen(false); }
-  hudText.textContent = joined ? `${myName}  👥 ${others.size + 1}` : 'Ilagay ang pangalan';
+  specterQuick.hidden = !joined;
+  if (!joined && camLock?.specter) setCamLock(false);
+  if (modBtn.hidden) { modMenu.hidden = true; document.getElementById('customMenu').hidden = true; if (camOpen) setCamOpen(false); }
+  const hudNow = joined ? `${myName}  👥 ${others.size + 1}` : 'Ilagay ang pangalan';
+  if (hudText.textContent !== hudNow) hudText.textContent = hudNow;
 }
 
 // ----- Mga bot na pinapagalaw ng browser mo (BaLiw at "friend on"): tingnan ang bots.js -----
@@ -3457,26 +3896,20 @@ const bots = createBots({
   chat(id, name, color, text) { chatBubble(id, text); addChat(name, text, color); },
 });
 
-// ----- Kamay sa first person (nakakabit sa camera, gaya sa Minecraft) -----
-let viewHand = null;
+// ----- Hawak na block sa first person (nakakabit sa camera, gaya sa Minecraft) -----
+let viewBlock = null;
 function updateViewHand(show) {
-  if (!viewHand) {
+  if (!viewBlock) {
     if (!show) return;
-    viewHand = new THREE.Group();
-    const arm = player.children.filter(c => c.isGroup)[2];
-    arm.children.slice(0, 2).forEach(part => viewHand.add(part.clone()));
-    const item = new THREE.Mesh(plankGeo, woodPaint);
-    item.scale.setScalar(0.24); item.position.set(0, -0.82, 0.08); viewHand.add(item);
-    viewHand.userData.item = item;
-    viewHand.scale.setScalar(0.7);
-    camera.add(viewHand); scene.add(camera);
+    viewBlock = new THREE.Mesh(plankGeo, woodPaint);
+    viewBlock.scale.setScalar(0.2);
+    camera.add(viewBlock); scene.add(camera);
   }
-  viewHand.visible = show;
+  viewBlock.visible = show;
   if (!show) return;
-  const k = swingArc(myAnim), side = Math.min(0.48, camera.aspect * 0.42); // hindi lumalabas sa makitid na screen
-  viewHand.position.set(side - 0.18 * k, -0.43 - 0.05 * k, -0.42 - 0.2 * k);
-  viewHand.rotation.set(1.95 - 0.8 * k, 0.15 + 0.35 * k, 0);
-  viewHand.userData.item.visible = plankOn;
+  const k = swingArc(myAnim), side = Math.min(0.6, camera.aspect * 0.28); // hindi lumalabas sa makitid na screen
+  viewBlock.position.set(side - 0.18 * k, -0.28 - 0.05 * k, -0.7 - 0.2 * k);
+  viewBlock.rotation.set(0.35 - 0.8 * k, 0.75 + 0.35 * k, 0);
 }
 
 // ----- AI Director (mod menu): tingnan ang director.js -----
@@ -3523,5 +3956,12 @@ renderer.setAnimationLoop(now => {
   if (camLock?.freeze && joined) frozenFrame(dt);
   else update(dt);
   last = now;
+  countFrame(now);
+  updateLOD(dt);
+  const first = joined && !player.visible;
+  updateCulling(now, first);
+  renderer.shadowMap.needsUpdate = shadowFrame++ % shadowEvery === 0;
   renderer.render(scene, camera);
+  stickers.update();
+  showCulling(first);
 });

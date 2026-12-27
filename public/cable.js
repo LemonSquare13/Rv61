@@ -260,7 +260,7 @@ export function createBench({ scene, camera, beep, sign, onOpen, onClose, onDone
   });
 
   // Sariling ilaw para malinaw ang kulay kahit gabi
-  const lamp = new THREE.PointLight('#ffffff', 0, 6, 1.5); lamp.position.set(0.3, 1.6, 0.4); root.add(lamp);
+  const lamp = new THREE.PointLight('#ffffff', 0, 6, 1.5); lamp.position.set(0.3, 1.6, 0.4); lamp.visible = false; root.add(lamp);
 
   const restCrimper = () => {
     crimper.position.copy(CRIMP_HOME); crimper.scale.setScalar(CRIMP_SIZE);
@@ -562,7 +562,7 @@ export function createBench({ scene, camera, beep, sign, onOpen, onClose, onDone
     drawAll(); beep(900, 300);
   }
   function update(dt) {
-    lamp.intensity = zoom * 0.6;
+    lamp.intensity = zoom * 0.6; lamp.visible = zoom > 0;
     if (!active) return;
     clock += dt;
     const pulse = 1 + Math.sin(performance.now() / 180) * 0.12;
