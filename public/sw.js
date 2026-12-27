@@ -1,7 +1,7 @@
 // Offline support: network muna (para laging bago), cache pag walang internet
-const CACHE = 'blocky-v137';
-const CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
-const FILES = ['./', './game.js', './cable.js', './bots.js', './sticker.js', './custom.js', './director.js', './offline.js', './mode.js', './three.js', './tv.jpg', CDN,
+const CACHE = 'blocky-v142';
+const CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
+const FILES = ['./', './game.js', './cable.js', './bots.js', './sticker.js', './custom.js', './director.js', './offline.js', './mode.js', './three.js', CDN,
   'https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap'];
 self.addEventListener('install', e => {
   self.skipWaiting();
@@ -18,14 +18,15 @@ self.addEventListener('fetch', e => {
     const cache = await caches.open(CACHE);
     const saved = () => cache.match(req, { ignoreSearch: url.origin === location.origin });
     if (fixed) { const hit = await saved(); if (hit) return hit; }
-    try {
-      const res = await fetch(req, { signal: AbortSignal.timeout(4000) });
+    const fresh = fetch(req).then(res => {
       if (res.ok || res.type === 'opaque') cache.put(req, res.clone()).catch(() => {});
       return res;
-    } catch (error) {
-      const hit = await saved();
-      if (hit) return hit;
-      throw error;
+    });
+    e.waitUntil(fresh.catch(() => {}));
+    try { // network muna, pero 1.5 segundo lang bago gamitin ang naka-save
+      return await Promise.race([fresh, new Promise((_, no) => setTimeout(no, 1500))]);
+    } catch {
+      return (await saved()) || fresh;
     }
   })());
 });

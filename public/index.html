@@ -3,7 +3,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Blocky World v113</title>
+<title>Blocky World v141</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap">
 <style>
   body { margin:0; overflow:hidden; font:700 16px "Trebuchet MS", sans-serif; color:#14213d; }
@@ -265,7 +265,7 @@
   #camMenu, #director { transform-origin:top left; animation:menuIn .3s ease-out; }
   /* Camera menu: 2 hanay para hindi mahaba */
   #camMenu { display:grid; grid-template-columns:1fr 1fr; align-content:start; }
-  #camMenu .grab, #camMenu button:first-of-type { grid-column:1 / -1; }
+  #camMenu button:first-of-type { grid-column:1 / -1; }
   /* Mababang screen (naka-landscape na phone): mas maliit ang mga menu */
   @media (max-height:500px) {
     #camMenu { gap:5px; }
@@ -287,7 +287,6 @@
   /* Camera */
   body #camMenu { width:200px; }
   body #camMenu button[aria-pressed="true"] { background:#22c55e; color:#08240f; }
-  body #camMenu button:last-of-type { background:#4a2440; color:#ff9aa6; }
   #corner #specterQuick[aria-pressed="true"] { background:#22c55e; }
   #corner #specterQuick[hidden] { display:none; }
   body.lite :is(#modMenu, #camMenu, #director, #customMenu) { background:#131b34; box-shadow:none; animation:none; contain:paint; }
@@ -337,8 +336,26 @@
   body #modMenu .pane button:active { background:#ffffff14; }
   body #modMenu .pane button.opens::after { content:'›'; width:auto; height:auto; background:none; color:#aab3d6; font-size:20px; }
   body #modMenu .pane button.opens[aria-checked="true"]::after { color:#ffc93c; }
-  body #modMenu .resize { bottom:0; align-self:flex-end; flex:none; min-height:14px; line-height:14px; margin-right:-8px; padding:0; background:none; font-size:14px; }
+  body #modMenu .resize { bottom:0; align-self:flex-end; flex:none; min-width:30px; min-height:30px; line-height:30px; margin-right:-8px; padding:0; text-align:center; background:#131b34; font-size:20px; }
+  body #modMenu .pane button.action { justify-content:center; margin:4px 0; border:1px solid #ffc93c; border-radius:10px; color:#ffc93c; }
+  body #modMenu button:disabled { opacity:.45; }
   @media (max-height:500px) { body #modMenu .pane button { min-height:34px; } }
+  /* Camera: ✕ sa taas gaya ng ibang window */
+  body #camMenu .grab { grid-column:1; grid-row:1; }
+  body #camMenu button.close { grid-column:2; grid-row:1; justify-self:end; position:sticky; top:-8px; z-index:2; min-width:36px; border:0; background:#131b34; color:#aab3d6; }
+  /* Costume emote: kaparehong title bar */
+  body #customMenu .grab { display:flex; align-items:center; gap:8px; min-height:36px; padding:0 4px; background:none; color:#fff; font:700 14px Fredoka,"Trebuchet MS",sans-serif; text-align:left; }
+  body #customMenu .grab::before { content:'⠿'; color:#ffc93c; font-size:17px; }
+  body #director .icons button[data-label] { min-height:44px; line-height:1.1; }
+  body #director .icons button[data-label]::after { content:attr(data-label); display:block; font-size:9px; white-space:nowrap; }
+  body #director.min > :not(.head) { display:none; }
+  body #director.min { height:auto !important; }
+  /* Mababang screen: gitna-taas ang mga window para malaya ang joystick, talon at ang mga button sa kanan */
+  @media (max-height:500px) {
+    body #modMenu { left:calc(50% - 140px); top:8px; max-height:calc(100dvh - 84px); }
+    body #director { left:calc(50% - 130px); right:auto; top:8px; width:260px; max-height:calc(100dvh - 84px); }
+    body #director textarea { height:52px; }
+  }
 </style>
 <body class="lobby">
 <iframe id="tv" referrerpolicy="strict-origin-when-cross-origin" title="Video sa screen" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-presentation" hidden></iframe>
@@ -362,7 +379,7 @@
 <div id="hud"></div>
 <div id="msg" hidden></div>
 <form id="login">
-  <strong>Blocky World v113</strong><span>Piliin ang pangalan mo</span>
+  <strong>Blocky World v141</strong><span>Piliin ang pangalan mo</span>
   <section id="names"></section>
   <p id="custom"><input id="own" maxlength="16" placeholder="Sariling pangalan" autocomplete="off" enterkeyhint="go"><button id="go">Pasok</button></p>
   <span id="note" role="status">Kumokonekta...</span>
@@ -410,7 +427,7 @@
   <label class="vol"><span>🎙️ Voice <output></output></span><input id="voiceVol" type="range" min="0" max="100" step="5"></label>
   <label class="vol"><span>🎵 Music ng TV <output></output></span><input id="musicVol" type="range" min="0" max="100" step="5"></label>
   <!-- Bersyon: dagdagan ng 1 sa bawat pagbabago (tingnan ang README.md) -->
-  <small id="version">v137</small>
+  <small id="version">v141</small>
 </section>
 <ul id="toasts" aria-live="polite"></ul>
 <div id="help" hidden>Keyboard: WASD move, Space jump, C yuko (hawakan), Q/E or mouse drag to look, R respawn, scroll or I/O to zoom, 1 Hi, 2 Turo, 3 Sayaw, Shift takbo, E pinto o kunin ang basket, 4 hawak/tago ng basket, G ibaba, 5 plank block (V ilagay, i-click ang plank tapos X para alisin), E sa Cable Table para gumawa ng UTP, 6 hawak/tago ng cable. Chat (Marvin): /morning /day /afternoon /night. Sa phone, isagad ang joystick para tumakbo.<br>(I-tap ito para isara.)<br>

@@ -6,7 +6,7 @@ import { createBots } from './bots.js';
 import { createStickers } from './sticker.js';
 import { createCustomEmotes } from './custom.js';
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+const renderer = new THREE.WebGLRenderer({ antialias: (() => { try { return localStorage.getItem('graphics') === 'medium'; } catch { return false; } })(), alpha: true });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false; // ina-update kada ilang frame lang (tingnan ang render loop)
@@ -284,19 +284,27 @@ function tree(x, z, height, clumps) {
   // puno na paliit paitaas, may malapad na paanan at mga guhit ng balat
   for (const [w, part, at] of [[0.95, 0.3, 0.15], [0.8, 0.4, 0.5], [0.66, 0.3, 0.85]])
     treeSkin(box(w, height * part, w, '#805235', x, height * at, z), bark);
+  const bits = []; // [w, h, d, color, x, y, z]
   treeSkin(box(1.15, 0.4, 1.15, '#6b442c', x, 0.2, z), bark);
   treeSkin(box(0.55, 0.9, 0.55, '#805235', x, height + 0.4, z), bark);
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { // ugat na pababa
     treeSkin(box(dx ? 0.4 : 0.36, 0.24, dz ? 0.4 : 0.36, '#6b442c', x + dx * 0.68, 0.12, z + dz * 0.68), bark);
-    box(dx ? 0.34 : 0.22, 0.1, dz ? 0.34 : 0.22, '#6b442c', x + dx * 1.03, 0.05, z + dz * 1.03);
+    bits.push([dx ? 0.34 : 0.22, 0.1, dz ? 0.34 : 0.22, '#6b442c', x + dx * 1.03, 0.05, z + dz * 1.03]);
   }
   for (const [y, side] of [[0.35, 0.1], [0.55, -0.18], [0.72, 0.14]]) // bukol sa balat
-    box(0.14, 0.24, 0.05, '#5a3722', x + side, height * y, z + 0.42);
+    bits.push([0.14, 0.24, 0.05, '#5a3722', x + side, height * y, z + 0.42]);
   for (let i = 0; i < 14; i++) { // damo at bulaklak sa paanan
     const a = i * 2.4, r = 0.9 + Math.random() * 0.8, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
-    box(0.09, 0.22, 0.09, '#4f9e3a', px, 0.11, pz);
-    if (i % 3 === 0) box(0.18, 0.14, 0.18, ['#ffffff', '#ffd23f', '#ff8fc7'][i % 9 / 3], px, 0.27, pz);
+    bits.push([0.09, 0.22, 0.09, '#4f9e3a', px, 0.11, pz]);
+    if (i % 3 === 0) bits.push([0.18, 0.14, 0.18, ['#ffffff', '#ffd23f', '#ff8fc7'][i % 9 / 3], px, 0.27, pz]);
   }
+  const small = new THREE.InstancedMesh(leafGeo.clone(), new THREE.MeshLambertMaterial({ map: grain }), bits.length), tint = new THREE.Color();
+  bits.forEach(([w, h, d, color, bx, by, bz], i) => {
+    spot.position.set(bx, by, bz); spot.rotation.set(0, 0, 0); spot.scale.set(w, h, d); spot.updateMatrix();
+    small.setMatrixAt(i, spot.matrix); small.setColorAt(i, tint.set(color));
+  });
+  small.castShadow = small.receiveShadow = true; small.computeBoundingSphere(); scene.add(small);
+  spot.scale.set(1, 1, 1);
   const crown = new THREE.Group(); crown.position.set(x, height, z); scene.add(crown);
   crowns.push(crown);
   const each = 260, leaves = new THREE.InstancedMesh(leafGeo, leafPaint, clumps.length * each);
@@ -2330,7 +2338,7 @@ function stepSky() {
   if (dark !== night) {
     night = dark; nightTime = 0;
   }
-  const label = t >= DUSK && t < DAWN ? '☀️ Umaga' : '🌙 Gabi'; // ang susunod na mangyayari pag pinindot
+  const label = t >= DUSK && t < DAWN ? '🕒 Oras: Gabi → gawing Umaga' : '🕒 Oras: Araw → gawing Gabi'; // ang susunod na mangyayari pag pinindot
   if (nightBtn.textContent !== label) nightBtn.textContent = label;
   paintSky();
 }
@@ -2347,16 +2355,17 @@ modMenu.id = 'modMenu'; modMenu.hidden = modBtn.hidden = true;
 const freezeBtn = document.createElement('button'), farBtn = document.createElement('button');
 freezeBtn.type = farBtn.type = 'button';
 const botBtn = document.createElement('button'); botBtn.type = 'button';
-for (const [button, label] of [[freezeBtn, '☀️ Always day'], [farBtn, '📻 Rinig kahit malayo'], [botBtn, '🤖 Test subject']]) {
+for (const [button, label] of [[freezeBtn, '☀️ Laging araw'], [farBtn, '📻 Rinig kahit malayo'], [botBtn, '🤖 Bot (BaLiw)']]) {
   button.textContent = label; button.className = 'switch';
   button.setAttribute('role', 'switch'); button.setAttribute('aria-checked', 'false');
 }
-nightBtn.textContent = '🌙 Gabi';
+nightBtn.textContent = '🕒 Oras: Araw → gawing Gabi';
+nightBtn.className = 'action';
 const noPingBtn = document.createElement('button');
-noPingBtn.type = 'button'; noPingBtn.textContent = '📵 Turn off ping'; noPingBtn.className = 'switch';
-noPingBtn.setAttribute('role', 'switch'); noPingBtn.setAttribute('aria-checked', 'false');
+noPingBtn.type = 'button'; noPingBtn.textContent = '📶 Ping'; noPingBtn.className = 'switch';
+noPingBtn.setAttribute('role', 'switch'); noPingBtn.setAttribute('aria-checked', 'true');
 const pingTagBtn = document.createElement('button');
-pingTagBtn.type = 'button'; pingTagBtn.textContent = '📶 Ping above names'; pingTagBtn.className = 'switch';
+pingTagBtn.type = 'button'; pingTagBtn.textContent = '🏷️ Ping sa pangalan'; pingTagBtn.className = 'switch';
 pingTagBtn.setAttribute('role', 'switch');
 // Camera: pag naka-on, nakapirmi ang tanaw at may sariling menu (sa sariling screen lang lahat)
 // Specter = lumilipad ang camera, Freeze = nakahinto ang lahat, Hide UI = tago ang mga button
@@ -2368,11 +2377,12 @@ const camMenu = document.createElement('div'), camShow = document.createElement(
 camMenu.id = 'camMenu'; camShow.id = 'camShow'; camShow.type = 'button';
 camShow.setAttribute('aria-label', 'Ibalik ang UI');
 camMenu.hidden = camShow.hidden = true;
-const [stopCamBtn, specterBtn, camFreezeBtn, hideBtn, camOffBtn] = ['⏸ Stop camera: Off', '👻 Specter', '❄️ Freeze', '🙈 Hide UI', '✖'].map(label => {
+const [stopCamBtn, specterBtn, camFreezeBtn, hideBtn, camOffBtn] = ['⏸ Stop camera: Off', '👻 Specter', '❄️ Freeze', '🙈 Hide UI', '✕'].map(label => {
   const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
   camMenu.append(b); return b;
 });
 camOffBtn.setAttribute('aria-label', 'Isara ang camera');
+camOffBtn.className = 'close';
 // Specter button sa itaas, para sa lahat ng player
 const specterQuick = document.createElement('button');
 specterQuick.id = 'specterQuick'; specterQuick.type = 'button'; specterQuick.textContent = '👻'; specterQuick.hidden = true;
@@ -2420,7 +2430,7 @@ function flySpecter(input, dt) {
   input.x = input.z = 0; jumpPressed = duckTap = false;
 }
 syncCamMenu();
-tap(camBtn, () => { bounce(camBtn, 0); setCamOpen(!camOpen); }); // nananatiling bukas ang mod menu
+tap(camBtn, () => { bounce(camBtn, 0); setCamOpen(!camOpen); }); // nananatiling bukas ang mod menu // nananatiling bukas ang mod menu
 tap(stopCamBtn, () => { bounce(stopCamBtn, 0); setCamLock(!camLock); });
 // Pag pinatay ang Specter/Freeze at wala nang naka-on sa dalawa, patayin din ang Stop camera
 const releaseCam = () => { if (camLock && !camLock.specter && !camLock.freeze) setCamLock(false); else syncCamMenu(); };
@@ -2478,10 +2488,14 @@ function draggable(menu, title, key, bar) { // bar = sariling hawakan (kung mero
   const place = () => {
     if (menu.hidden || !menu.offsetWidth) return;
     if (!at) return fit();
+    // tanggalin muna ang lumang maxHeight para tunay na taas ang masukat (kung hindi, paliit nang paliit)
+    const scrolled = menu.scrollTop;
+    menu.style.maxHeight = '';
     const x = THREE.MathUtils.clamp(at.x, 0, Math.max(0, innerWidth - menu.offsetWidth));
     const y = THREE.MathUtils.clamp(at.y, 0, Math.max(0, innerHeight - Math.min(menu.offsetHeight, 160)));
     Object.assign(menu.style, { left: `${x}px`, top: `${y}px`, right: 'auto', ...(!['director', 'modMenu'].includes(menu.id) && { width: 'max-content' }), maxWidth: 'calc(100vw - 16px)', maxHeight: `${innerHeight - y - 8}px` });
     fit();
+    menu.scrollTop = scrolled;
   };
   bar.addEventListener('pointerdown', e => {
     e.preventDefault();
@@ -2538,12 +2552,12 @@ const debugSwitch = (label, on) => {
   return b;
 };
 let tvDark = false;
-const tvDarkBtn = debugSwitch('📺 TV off', tvDark);
+const tvDarkBtn = debugSwitch('📺 TV', !tvDark); // naka-ON = kita ang TV
 // Low grass (walang tufts at bulaklak) sa Low at Medium graphics
 for (const m of plants) m.visible = false;
 grass.anisotropy = 1;
 grass.needsUpdate = true;
-tap(tvDarkBtn, () => { tvDark = !tvDark; setSwitch(tvDarkBtn, tvDark); });
+tap(tvDarkBtn, () => { tvDark = !tvDark; setSwitch(tvDarkBtn, !tvDark); });
 // ----- Mod Menu: ulo (hawakan, isara, tabs) at isang pahina bawat tab -----
 const modHead = document.createElement('div'), modTitle = document.createElement('span'), modClose = document.createElement('button'), modTabs = document.createElement('div');
 modHead.className = 'modhead'; modTabs.className = 'tabs';
@@ -2572,11 +2586,18 @@ tap(modClose, () => modMenu.hidden = true);
 draggable(modMenu, 'Mod Menu', 'modMenuAt', modTitle);
 draggable(camMenu, 'Camera', 'camMenuAt');
 for (const [button, key] of [[freezeBtn, 'freeze'], [farBtn, 'far'], [noPingBtn, 'noping'], [botBtn, 'bot']])
-  tap(button, () => { bounce(button, 0); send({ type: 'mod', key }); });
+  tap(button, () => {
+    bounce(button, 0); send({ type: 'mod', key });
+    if (key !== 'bot') cooldown([freezeBtn, farBtn, noPingBtn], 550); // iisang 0.5s na hintay sa server
+  });
 document.body.append(modBtn, modMenu);
 const bounce = (el, turn) => el.animate([{ scale: 1 }, { scale: 0.8, rotate: `${turn / 2}deg` }, { scale: 1.12 }, { scale: 1, rotate: `${turn}deg` }], { duration: 400, easing: 'ease-out' });
 tap(modBtn, () => { bounce(modBtn, 360); modMenu.hidden = !modMenu.hidden; });
-tap(nightBtn, () => { bounce(nightBtn, 0); send({ type: 'night' }); });
+tap(nightBtn, () => { bounce(nightBtn, 0); send({ type: 'night' }); cooldown([nightBtn], 1050); });
+function cooldown(buttons, ms) {
+  for (const b of buttons) b.disabled = true;
+  setTimeout(() => { for (const b of buttons) b.disabled = false; }, ms);
+}
 
 const stickers = createStickers({ camera, view, scene, bodyOf: id => joined ? (id === myId ? player : others.get(id)?.body) : null,
   ignore: () => [sky, player, ...[...others.values()].map(o => o.body)] }); // hindi ito tumatakip
@@ -2732,6 +2753,7 @@ function applyGraphics() {
   for (const m of lowRoof) m.visible = !med;
   houseHD.visible = doorHD.visible = medLights.visible = med;
   lowLights.visible = !med;
+  for (const c of crowns) for (const o of c.children) if (o.isInstancedMesh) o.castShadow = med;
   leafPaint.map = med ? leafHD : foliage;
   leafPaint.alphaTest = med ? 0.4 : 0;
   leafPaint.side = med ? THREE.DoubleSide : THREE.FrontSide;
@@ -2968,7 +2990,7 @@ function connect() {
     if (m.type === 'mods') {
       farSound = m.far; volumeSent = 0;
       setSwitch(farBtn, farSound);
-      pingOff = !!m.noPing; setSwitch(noPingBtn, pingOff);
+      pingOff = !!m.noPing; setSwitch(noPingBtn, !pingOff); // naka-ON = may ping
       showPing(null);
       if (pingOff) { for (const o of others.values()) delete o.t.ping; }
       labelPings(); updatePingTags();
@@ -3324,7 +3346,7 @@ function tap(button, action) {
 }
 for (const [button, panel] of panels) tap(button, () => openPanel(panel));
 view.addEventListener('pointerdown', () => openPanel(null));
-addEventListener('keydown', e => { if (e.code === 'Escape') openPanel(null); });
+addEventListener('keydown', e => { if (e.code === 'Escape') { openPanel(null); modMenu.hidden = true; } });
 function pick(button, action) {
   button.addEventListener('click', () => { button.blur(); openPanel(null); action(); });
 }
@@ -3961,12 +3983,21 @@ function frozenFrame(dt) {
 
 restart();
 window.started = true;
+{ // ihanda ang shader ng gabi habang naglo-load
+  const was = lamps.map(l => l.visible);
+  for (const l of lamps) l.visible = true;
+  renderer.compile(scene, camera);
+  lamps.forEach((l, i) => l.visible = was[i]);
+}
 let last = performance.now();
 renderer.setAnimationLoop(now => {
-  const elapsed = Math.max(0, (now - last) / 1000), dt = Math.min(elapsed, 0.033);
+  const elapsed = Math.max(0, (now - last) / 1000), dt = Math.min(elapsed, 0.1);
   if (joined) bots.step(Math.min(0.2, elapsed), pingOff); // tuloy kahit naka-freeze ang camera mo
   if (camLock?.freeze && joined) frozenFrame(dt);
-  else update(dt);
+  else { // maliliit na hakbang para hindi bumagal o tumagos sa dingding
+    const steps = Math.max(1, Math.ceil(dt / 0.034));
+    for (let i = 0; i < steps; i++) update(dt / steps);
+  }
   last = now;
   countFrame(now);
   updateLOD(dt);

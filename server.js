@@ -8,19 +8,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
 
-const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
-
-// Default TV picture. A saved public/tv.jpg wins; otherwise it is taken from this Imgur page.
-const TV_PAGE = 'https://imgur.com/a/ZRMZ1Ql';
-let tvLink = '';
-async function findTvPicture() {
-  if (tvLink) return tvLink;
-  const page = await fetch(TV_PAGE, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) });
-  if (!page.ok) throw new Error(`Imgur answered ${page.status}`);
-  const found = (await page.text()).match(/https:\/\/i\.imgur\.com\/\w+\.(?:jpe?g|png|webp)/i);
-  if (!found) throw new Error('No picture found on the Imgur page');
-  return tvLink = found[0];
-}
+const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 
 const server = http.createServer(async (req, res) => {
   const url = req.url.split('?')[0];
@@ -43,22 +31,15 @@ const server = http.createServer(async (req, res) => {
     '/custom.js': 'public/custom.js',
     '/director.js': 'public/director.js',
     '/offline.js': 'public/offline.js',
-    '/sw.js': 'public/sw.js',
-    '/tv.jpg': 'public/tv.jpg'
+    '/sw.js': 'public/sw.js'
   };
   if (!Object.prototype.hasOwnProperty.call(files, url)) { res.writeHead(404); return res.end('Not found'); }
   try {
     const body = await readFile(path.join(root, files[url]));
-    res.writeHead(200, { 'Content-Type': url === '/' ? 'text/html; charset=utf-8' : url.endsWith('.jpg') ? 'image/jpeg' : 'text/javascript' });
+    res.writeHead(200, { 'Content-Type': url === '/' ? 'text/html; charset=utf-8' : 'text/javascript' });
     res.end(body);
   } catch {
-    if (url === '/tv.jpg') {
-      try {
-        res.writeHead(302, { Location: await findTvPicture(), 'Cache-Control': 'no-store' });
-        return res.end();
-      } catch (error) { console.log('TV picture:', error.message); }
-    }
-    res.writeHead(url === '/tv.jpg' ? 404 : 500); res.end('Missing file. Did you run npm install?');
+    res.writeHead(500); res.end('Missing file. Did you run npm install?');
   }
 });
 
@@ -203,6 +184,7 @@ wss.on('connection', ws => {
       if (taken) return ws.send(JSON.stringify({ type: 'denied', name }));
       players.set(id, { id, name, color: pickColor(), x: 0, y: 0, z: 0, r: 0 });
       ws.send(JSON.stringify({ type: 'joined', name }));
+      ws.lastState = null;
       ws.send(videoMessage());
       ws.send(doorMessage());
       ws.send(obbyMessage());
@@ -270,6 +252,8 @@ wss.on('connection', ws => {
         if (!validCustom(m)) return say('Hindi tinanggap. Tingnan ang uri at laki ng file.');
         const cid = Math.max(0, ...customs.keys()) + 1;
         const item = { cid, name: String(m.name).slice(0, 16), img: m.img, snd: m.snd, ms: clampMs(m.ms) };
+        for (const [a, z] of [['vs', 've'], ['ss', 'se']])
+          if (m[a] >= 0 && m[z] > m[a] && m[z] <= 600000) Object.assign(item, { [a]: Math.round(m[a]), [z]: Math.round(m[z]) });
         customs.set(cid, item);
         out = { type: 'custom', item };
         say('Naidagdag na sa emotan! 🎉');
@@ -430,8 +414,14 @@ setInterval(() => {
 setInterval(() => {
   const list = [...players.values()];
   if (doorForce !== null && !list.some(p => distance(p, DOOR) < 3.4)) { doorForce = null; sendPlayers(doorMessage()); }
-  for (const c of wss.clients)
-    if (c.readyState === 1) c.send(JSON.stringify({ type: 'state', you: c.id, players: list.filter(q => q.owner !== c.id) }));
+  const round = (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v, now = Date.now();
+  for (const c of wss.clients) {
+    if (c.readyState !== 1) continue;
+    const out = JSON.stringify({ type: 'state', you: c.id, players: list.filter(q => q.owner !== c.id) }, round);
+    // magpadala lang pag may nagbago; kada 1 segundo kahit wala
+    if (out === c.lastState && now - c.sentAt < 1000) continue;
+    c.lastState = out; c.sentAt = now; c.send(out);
+  }
 }, 66);
 
 // I-save ang sticker sa file para hindi mawala pag ni-restart ang server

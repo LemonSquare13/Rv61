@@ -45,15 +45,40 @@ export function createStickers({ camera, view, scene, bodyOf, ignore }) {
     shown.get(id)?.img.remove();
     shown.delete(id);
   }
+  // Iginuguhit ang mga frame mula clip.from hanggang clip.to, paulit-ulit
+  async function animate(id, s, data, { from, to, times }) {
+    try {
+      const raw = Uint8Array.from(atob(data.slice(data.indexOf(',') + 1)), c => c.charCodeAt(0));
+      const decoder = new ImageDecoder({ data: raw, type: data.slice(5, data.indexOf(';')) });
+      await decoder.completed;
+      const start = performance.now(), g = s.img.getContext('2d');
+      let last = -1;
+      while (shown.get(id) === s) {
+        let t = from + (performance.now() - start) % Math.max(1, to - from), i = 0;
+        while (i < times.length - 1 && t >= times[i]) t -= times[i++];
+        if (i !== last) {
+          const { image } = await decoder.decode({ frameIndex: i });
+          if (last < 0) { s.img.width = image.displayWidth; s.img.height = image.displayHeight; }
+          g.clearRect(0, 0, s.img.width, s.img.height); g.drawImage(image, 0, 0); image.close();
+          last = i;
+        }
+        await new Promise(requestAnimationFrame);
+      }
+      decoder.close();
+    } catch (error) { console.log('Costume emote:', error.message); }
+  }
   return {
     stop,
-    play(id, data, ms) {
+    play(id, data, ms, clip) {
       stop(id);
-      const img = new Image();
-      img.src = data; img.alt = '';
+      const cutting = clip && window.ImageDecoder;
+      const img = cutting ? document.createElement('canvas') : new Image();
+      if (!cutting) { img.src = data; img.alt = ''; }
       img.style.cssText = 'position:absolute;left:0;top:0;object-fit:contain;object-position:bottom;display:none';
       layer.append(img);
-      shown.set(id, { img, until: performance.now() + ms, open: null, checkAt: 0 });
+      const s = { img, until: performance.now() + ms, open: null, checkAt: 0 };
+      shown.set(id, s);
+      if (cutting) animate(id, s, data, clip);
     },
     update() {
       if (!shown.size) return;

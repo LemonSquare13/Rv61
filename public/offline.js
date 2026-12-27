@@ -141,6 +141,7 @@ wss.on('connection', ws => {
       if (taken) return ws.send(JSON.stringify({ type: 'denied', name }));
       players.set(id, { id, name, color: pickColor(), x: 0, y: 0, z: 0, r: 0 });
       ws.send(JSON.stringify({ type: 'joined', name }));
+      ws.lastState = null;
       ws.send(videoMessage());
       ws.send(doorMessage());
       ws.send(obbyMessage());
@@ -208,6 +209,8 @@ wss.on('connection', ws => {
         if (!validCustom(m)) return say('Hindi tinanggap. Tingnan ang uri at laki ng file.');
         const cid = Math.max(0, ...customs.keys()) + 1;
         const item = { cid, name: String(m.name).slice(0, 16), img: m.img, snd: m.snd, ms: clampMs(m.ms) };
+        for (const [a, z] of [['vs', 've'], ['ss', 'se']])
+          if (m[a] >= 0 && m[z] > m[a] && m[z] <= 600000) Object.assign(item, { [a]: Math.round(m[a]), [z]: Math.round(m[z]) });
         customs.set(cid, item);
         out = { type: 'custom', item };
         say('Naidagdag na sa emotan! 🎉');
@@ -368,8 +371,14 @@ setInterval(() => {
 setInterval(() => {
   const list = [...players.values()];
   if (doorForce !== null && !list.some(p => distance(p, DOOR) < 3.4)) { doorForce = null; sendPlayers(doorMessage()); }
-  for (const c of wss.clients)
-    if (c.readyState === 1) c.send(JSON.stringify({ type: 'state', you: c.id, players: list.filter(q => q.owner !== c.id) }));
+  const round = (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v, now = Date.now();
+  for (const c of wss.clients) {
+    if (c.readyState !== 1) continue;
+    const out = JSON.stringify({ type: 'state', you: c.id, players: list.filter(q => q.owner !== c.id) }, round);
+    // magpadala lang pag may nagbago; kada 1 segundo kahit wala
+    if (out === c.lastState && now - c.sentAt < 1000) continue;
+    c.lastState = out; c.sentAt = now; c.send(out);
+  }
 }, 66);
 
 

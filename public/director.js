@@ -823,27 +823,29 @@ export function createDirector(api) {
     catch { box.value = text; log('Hindi makopya nang kusa: kopyahin ang laman ng kahon.'); }
   }
   const handle = make('span', { style: 'flex:1' });
-  const icon = (text, hint, action, cls = '') => { const b = button(text, action, cls); b.title = b.ariaLabel = hint; return b; };
-  const flag = (text, hint, value, change) => { // on/off na icon; may toast para alam kung ano iyon
-    const b = icon(text, hint, () => { const on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(on)); change(on); api.toast(`${hint}: ${on ? 'On' : 'Off'}`); });
+  const icon = (text, hint, action, cls = '', label = '') => { const b = button(text, action, cls); b.title = b.ariaLabel = hint; if (label) b.dataset.label = label; return b; };
+  const flag = (text, hint, value, change, label) => { // on/off na icon; may toast para alam kung ano iyon
+    const b = icon(text, hint, () => { const on = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(on)); change(on); api.toast(`${hint}: ${on ? 'On' : 'Off'}`); }, '', label);
     b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', String(value));
     return b;
   };
   const panel = make('section', { id: 'director', hidden: true },
-    make('p', { className: 'head' }, handle, button('✕', () => panel.hidden = true, 'close')),
+    make('p', { className: 'head' }, handle,
+      Object.assign(button('▁', () => panel.classList.toggle('min'), 'close'), { title: 'Liitan / ibalik', ariaLabel: 'Liitan o ibalik ang AI Director' }),
+      button('✕', () => panel.hidden = true, 'close')),
     presets,
     box,
     make('p', { className: 'icons two' }, icon('▶', 'Takbuhin', () => run(box.value), 'go'), icon('⏹', 'Itigil', () => stop())),
     make('p', { className: 'icons' },
-      icon('📍', 'Pwesto ko', () => addLine(`walk ${round(pos.x)} ${round(pos.z)}; face ${degOf(player.rotation.y)}`)),
+      icon('📍', 'Pwesto ko', () => addLine(`walk ${round(pos.x)} ${round(pos.z)}; face ${degOf(player.rotation.y)}`), '', 'Pwesto'),
       icon('🎥', 'Itong anggulo', () => {
         const p = camera.position, d = camera.getWorldDirection(p.clone());
         addLine(`cam at ${[p.x, p.y, p.z].map(round).join(' ')} look ${[p.x + d.x * 8, p.y + d.y * 8, p.z + d.z * 8].map(round).join(' ')}`);
-      }),
-      icon('📋', 'Kopyahin ang AI guide', copyGuide),
-      icon('↶', 'Alisin blocks', () => run('undo')),
-      flag('🙈', 'Itago UI', hideUi, on => { hideUi = on; save('aiHideUi', on ? '1' : '0'); }),
-      flag('🎞️', 'Smooth', smooth, on => { smooth = on; save('aiSmooth', on ? '1' : '0'); })),
+      }, '', 'Anggulo'),
+      icon('📋', 'Kopyahin ang AI guide', copyGuide, '', 'Guide'),
+      icon('↶', 'Alisin blocks', () => run('undo'), '', 'Undo'),
+      flag('🙈', 'Itago UI', hideUi, on => { hideUi = on; save('aiHideUi', on ? '1' : '0'); }, 'Itago UI'),
+      flag('🎞️', 'Smooth', smooth, on => { smooth = on; save('aiSmooth', on ? '1' : '0'); }, 'Smooth')),
     out);
   // para hindi gumalaw ang player habang nagta-type
   for (const type of ['keydown', 'keyup']) panel.addEventListener(type, e => e.stopPropagation());
@@ -856,6 +858,9 @@ export function createDirector(api) {
   const modButton = make('button', { type: 'button', textContent: '🎬 AI Director', hidden: true });
   api.tap(modButton, () => { panel.hidden = !panel.hidden; });
   modButton.className = 'opens';
+  // dilaw ang › pag bukas, gaya ng Camera at Costume
+  const mark = () => modButton.setAttribute('aria-checked', String(!panel.hidden));
+  mark(); new MutationObserver(mark).observe(panel, { attributeFilter: ['hidden'] });
   api.modMenu.querySelector('[data-mod-pane="tools"]').prepend(modButton);
 
   function cine(on) { document.body.classList.toggle('cine', on); }
