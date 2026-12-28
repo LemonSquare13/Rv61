@@ -220,6 +220,7 @@ export function createCustomEmotes({ send, tap, toast, modMenu, draggable, stick
       e.button.firstChild.src = e.still;
       renderSaved();
     },
+    length: cid => list.get(cid)?.item.ms || 0,
     play(id, cid) {
       const e = list.get(cid), item = e?.item;
       stop(id);

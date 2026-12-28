@@ -63,10 +63,12 @@ export function createBots({ others, add, remove, planks, colors, myColor, emote
   }
   function step(dt, noPing) {
     if (bot) think(dt, noPing);
+    patrol(dt);
     if ((since += dt) < 0.066) return;
     since = 0;
     if (bot) share(bot);
     for (const p of pals.values()) share(p);
+    for (const t of targets) if (t) share(t.p);
   }
   function think(dt, noPing) {
     // Kunwaring ping na nagpapalit kada 3 segundo, para makita ang iba't ibang kulay
@@ -110,11 +112,69 @@ export function createBots({ others, add, remove, planks, colors, myColor, emote
     if (typeof m.say === 'string') say(pal, m.say.slice(0, 100));
   }
 
+  // ----- Target bots (Tools tab): hanggang 3, normal o patrolling -----
+  const targets = [null, null, null];
+  // Ikot paikot sa pool at picnic: parihaba sa labas ng dalawa
+  const LOOP = [[-23.6, 5.6], [-2, 5.6], [-2, 16.8], [-23.6, 16.8]];
+  const sides = LOOP.map(([x, z], i) => { const [a, c] = LOOP[(i + 1) % 4]; return { x, z, dx: a - x, dz: c - z, len: Math.hypot(a - x, c - z) }; });
+  const around = sides.reduce((n, s) => n + s.len, 0);
+  let walked = 0;
+  function spot(d) {
+    d %= around;
+    for (const s of sides) {
+      if (d <= s.len) return { x: s.x + s.dx * d / s.len, z: s.z + s.dz * d / s.len, r: Math.atan2(s.dx, s.dz) };
+      d -= s.len;
+    }
+  }
+  function addTarget(kind, from, facing) {
+    const i = targets.indexOf(null), name = `Target ${i + 1}`;
+    if (i < 0) return toast('3 bot lang ang puwede. Pindutin ang Remove all bot.');
+    if (taken(name)) return toast(`May gumagamit na ng pangalang ${name}.`);
+    const at = kind === 'patrol' ? spot(walked + i * around / 3)
+      : { x: from.x + Math.sin(facing) * 4, z: from.z + Math.cos(facing) * 4, r: facing + Math.PI };
+    const p = { id: nextId--, name, color: '#e53935', y: 0, ...at, hp: 100, bot: true };
+    add(p);
+    targets[i] = { p, kind, home: kind === 'normal' ? { x: p.x, z: p.z } : {} };
+    share(p);
+    toast(`${name}: ${kind === 'patrol' ? 'patrolling' : 'normal'} bot 🎯`);
+  }
+  // Tama ng bala: ang may-ari ng bot ang nagkukuwenta. Ulo 50, katawan 25.
+  // dx, dz = direksyon ng bala: doon tatalbog ang bot (palayo sa bumaril)
+  function hit(name, head, dx = 0, dz = 0) {
+    const t = targets.find(t => t?.p.name === name);
+    if (!t || t.p.down) return;
+    t.p.hp = Math.max(0, t.p.hp - (head ? 50 : 25));
+    if (!t.p.hp) { t.p.down = true; t.wait = 3; t.p.front = dx * Math.sin(t.p.r) + dz * Math.cos(t.p.r) > 0; /* tama sa likod: padapa */ toast(`💀 ${name} natumba${head ? ' (headshot)' : ''}`); }
+    if (dx || dz) t.push = { dx, dz, left: 0.35, far: t.p.down ? 1.4 : 0.6 };
+    share(t.p);
+  }
+  function clearTargets() {
+    targets.forEach((t, i) => { if (t) drop(t.p); targets[i] = null; });
+    toast('Tinanggal ang lahat ng target bot');
+  }
+  function patrol(dt) {
+    walked = (walked + 3.5 * dt) % around;
+    targets.forEach((t, i) => {
+      if (!t) return;
+      if (t.push) { // maikling talbog paatras
+        const s = Math.min(dt, t.push.left), v = t.push.far / 0.35 * s;
+        t.p.x += t.push.dx * v; t.p.z += t.push.dz * v;
+        t.push.left -= s;
+        t.p.y = Math.sin(Math.PI * t.push.left / 0.35) * 0.35;
+        if (t.push.left <= 0) { t.push = null; t.p.y = 0; }
+      }
+      if (t.p.down) { if ((t.wait -= dt) <= 0) { Object.assign(t.p, { down: false, hp: 100, y: 0 }, t.home); t.push = null; } return; } // respawn
+      if (t.push) return;
+      if (t.kind === 'patrol') Object.assign(t.p, spot(walked + i * around / 3));
+    });
+  }
+
   // Pag bumalik sa lobby: burado lahat
   function clear() {
     for (const p of pals.values()) remove(p.id);
     if (bot) remove(bot.id);
-    pals.clear(); bot = null;
+    for (const t of targets) if (t) remove(t.p.id);
+    targets.fill(null); pals.clear(); bot = null;
   }
-  return { toggle, step, friend, clear, get botOn() { return !!bot; } };
+  return { hit, addTarget, clearTargets, toggle, step, friend, clear, get botOn() { return !!bot; } };
 }

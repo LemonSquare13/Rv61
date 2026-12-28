@@ -411,6 +411,7 @@ let basket = { holder: null, held: false, x: -9.4, y: 0.06, z: 8.6 };
 // ----- Medium graphics: mas detalyadong bahay (walang dagdag na collision) -----
 const houseHD = new THREE.Group(); zones.house.add(houseHD);
 const doorHD = new THREE.Group(); door.add(doorHD);
+const roofFlat = new THREE.Group(); houseHD.add(roofFlat); // patag na bubong na may iginuhit na tisa
 function buildHouseHD() {
   const map64 = paint => { const t = canvasTexture(64, 64, paint); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
   const courses = (rows, cols, mortar, tones) => map64(g => {
@@ -432,22 +433,33 @@ function buildHouseHD() {
   const add = (w, h, d, color, x, y, z, parent = houseHD) => box(w, h, d, color, x, y, z, parent);
   // bubong: dalawang dalisdis na may patong-patong na tisa
   const run = 4.25, rise = 2.95, len = Math.hypot(run, rise), tilt = Math.atan2(rise, run);
-  const tiles = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ map: grain }), 2 * 9 * 16);
-  const o = new THREE.Object3D(), reds = ['#d24b40', '#c4423a', '#dc5a4a', '#b93c35'].map(c => new THREE.Color(c));
-  let n = 0;
+  const reds = ['#d24b40', '#c4423a', '#dc5a4a', '#b93c35'].map(c => new THREE.Color(c));
   for (const k of [-1, 1]) {
     add(len, 0.12, 7, '#8e2f2a', 17 + k * run / 2, 3.65 + rise / 2 - 0.04, -8).rotation.z = -k * tilt;
-    for (let row = 0; row < 9; row++) for (let i = 0; i < 16; i++, n++) {
-      const t = (row + 0.5) / 9;
-      o.position.set(17 + k * run * (1 - t), 3.65 + rise * t + 0.07, -11.5 + 0.22 + i * 0.437);
-      o.rotation.set(0, 0, -k * (tilt - 0.09)); o.scale.set(len / 9 + 0.1, 0.07, 0.41); o.updateMatrix();
-      tiles.setMatrixAt(n, o.matrix); tiles.setColorAt(n, reds[(row * 5 + i * 3 + (i >> 2)) % 4]);
-    }
     for (const z of [-4.48, -11.52]) add(len + 0.05, 0.2, 0.07, '#f4ead8', 17 + k * run / 2, 3.65 + rise / 2, z).rotation.z = -k * tilt;
     add(0.1, 0.66, 6, '#f6e2b8', 17 + k * 3.35, 3.9, -8);
     for (let z = -10.6; z < -5; z += 0.9) add(0.55, 0.12, 0.14, '#6e4a2e', 17 + k * 3.75, 3.82, z).rotation.z = -k * tilt;
   }
-  tiles.castShadow = tiles.receiveShadow = true; houseHD.add(tiles);
+  const tileMap = canvasTexture(256, 256, c => {
+    const w = 256 / 9, h = 256 / 16; // pahiga = hanay mula sa ibaba, pababa = tisa
+    for (let row = 0; row < 9; row++) for (let i = 0; i < 16; i++) {
+      const x = row * w, y = i * h;
+      c.fillStyle = '#' + reds[(row * 5 + i * 3 + (i >> 2)) % 4].getHexString(); c.fillRect(x, y, w, h);
+      c.globalCompositeOperation = 'multiply'; c.drawImage(grain.image, x, y, w, h); c.globalCompositeOperation = 'source-over';
+      c.fillStyle = '#8e2f2a'; c.fillRect(x, y, w, 1.2); // siwang ng tisa
+      c.fillStyle = '#ffffff40'; c.fillRect(x, y, 2, h); // gilid na naiilawan
+      c.fillStyle = '#00000055'; c.fillRect(x + w - 4, y, 4, h); // anino ng patong sa itaas
+    }
+  });
+  tileMap.anisotropy = 8;
+  const tileMat = new THREE.MeshLambertMaterial({ map: tileMap });
+  for (const k of [-1, 1]) {
+    const geo = new THREE.PlaneGeometry(len + 0.1, 6.97).rotateX(-Math.PI / 2);
+    if (k > 0) for (let i = 0; i < geo.attributes.uv.count; i++) geo.attributes.uv.setX(i, 1 - geo.attributes.uv.getX(i));
+    const slope = new THREE.Mesh(geo, tileMat);
+    slope.position.set(17 + k * run / 2, 3.65 + rise / 2 + 0.09, -8); slope.rotation.z = -k * tilt;
+    slope.receiveShadow = true; roofFlat.add(slope);
+  }
   for (let i = 0; i < 15; i++) add(0.36, 0.16, 0.44, i % 2 ? '#8e2f2a' : '#a5352f', 17, 6.67, -11.3 + i * 0.47);
   const shape = new THREE.Shape([[-3.5, 3.6], [3.5, 3.6], [3.5, 4.17], [0, 6.58], [-3.5, 4.17]].map(p => new THREE.Vector2(...p)));
   for (const z of [-4.52, -11.52]) {
@@ -485,7 +497,7 @@ function buildHouseHD() {
     wreath.position.set(0.8, 1.78, z * 1.3); doorHD.add(wreath);
     for (const [x, y] of [[-0.09, 0], [0.09, 0], [0, -0.04]]) add(0.12, 0.1, 0.07, '#e5343f', 0.8 + x, 1.5 + y, z * 1.7, doorHD);
   }
-  bake(houseHD, [...houseHD.children]); bake(doorHD, [...doorHD.children]);
+  bake(houseHD, houseHD.children.filter(o => o !== roofFlat)); bake(doorHD, [...doorHD.children]);
 }
 // ----- Christmas lights around the roof -----
 const bulbs = [];
@@ -644,31 +656,20 @@ zoneSolids.house.push(...solids.slice(tableSolidFrom));
 // Swimming pool: moving waves, tiled floor seen through the water, sky reflection
 const poolFrom = scene.children.length;
 const waterTime = { value: 0 }, waterNight = { value: 0 };
-const water = new THREE.Mesh(new THREE.PlaneGeometry(10, 8, 80, 64).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+// Iisang magaan na tubig sa Low at Medium: 2 triangle, simpleng kulay at guhit ng liwanag
+const water = new THREE.Mesh(new THREE.PlaneGeometry(10, 8).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
   uniforms: { time: waterTime, night: waterNight },
-  vertexShader: `uniform float time; varying vec3 wp;
-    void main() {
-      vec4 p = modelMatrix * vec4(position, 1.0);
-      p.y += 0.015 * (sin(p.x * 2.1 + time * 1.7) + sin(p.z * 2.7 - time * 1.3));
-      wp = p.xyz; gl_Position = projectionMatrix * viewMatrix * p;
-    }`,
+  vertexShader: `varying vec3 wp;
+    void main() { vec4 p = modelMatrix * vec4(position, 1.0); wp = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }`,
   fragmentShader: `uniform float time, night; varying vec3 wp;
     void main() {
-      vec2 p = wp.xz;
-      vec2 slope = vec2(0.0);
-      slope += vec2(0.8, 0.6) * cos(dot(p, vec2(0.8, 0.6)) * 3.0 + time * 1.8) * 0.07;
-      slope += vec2(-0.5, 0.86) * cos(dot(p, vec2(-0.5, 0.86)) * 4.7 + time * 2.3) * 0.05;
-      slope += vec2(0.96, -0.28) * cos(dot(p, vec2(0.96, -0.28)) * 8.0 + time * 3.1) * 0.03;
-      vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
-      vec3 eye = normalize(cameraPosition - wp);
-      vec2 q = p * 2.4 + slope * 4.0;
+      vec2 q = wp.xz * 2.4;
       float c = sin(q.x + sin(q.y + time * 1.4)) + sin(q.y + sin(q.x - time * 1.1));
-      float fresnel = 0.08 + 0.8 * pow(1.0 - max(dot(n, eye), 0.0), 3.0);
-      vec3 color = mix(vec3(0.08, 0.6, 0.85), vec3(0.7, 0.87, 1.0), fresnel);
-      color += pow(1.0 - min(abs(c), 1.0), 5.0) * 0.22;
-      float shine = pow(max(dot(reflect(-eye, n), normalize(vec3(0.45, 0.8, 0.5))), 0.0), 120.0);
-      color += shine * 0.8;
-      gl_FragColor = vec4(color * mix(vec3(1.0), vec3(0.2, 0.3, 0.55), night), clamp(0.42 + fresnel * 0.5 + shine, 0.0, 0.95));
+      float f = 1.0 - max(normalize(cameraPosition - wp).y, 0.0);
+      float fresnel = 0.08 + 0.8 * f * f * f;
+      float line = 1.0 - min(abs(c), 1.0);
+      vec3 color = mix(vec3(0.08, 0.6, 0.85), vec3(0.7, 0.87, 1.0), fresnel) + line * line * line * 0.22;
+      gl_FragColor = vec4(color * mix(vec3(1.0), vec3(0.2, 0.3, 0.55), night), 0.42 + fresnel * 0.5);
     }`,
   transparent: true, depthWrite: false
 }));
@@ -1392,7 +1393,7 @@ view.addEventListener('pointermove', e => {
   const dx = e.clientX - t.x, dy = e.clientY - t.y;
   t.x = e.clientX; t.y = e.clientY;
   if (touches.size === 2) zoom((before - spread()) * 0.05);
-  else { yaw -= dx * 0.006; pitch += dy * 0.004; }
+  else { const k = scoped ? 0.35 : 1; yaw -= dx * 0.006 * k; pitch += dy * 0.004 * k; }
 });
 for (const t of ['pointerup', 'pointercancel']) view.addEventListener(t, e => touches.delete(e.pointerId));
 
@@ -1454,7 +1455,7 @@ function readInput(dt) {
   }
   if (keys.KeyI) zoom(-12 * dt);
   if (keys.KeyO) zoom(12 * dt);
-  pitch = THREE.MathUtils.clamp(pitch, dist && !camLock?.specter ? 0.05 : -1.3, 1.3);
+  pitch = THREE.MathUtils.clamp(pitch, dist && !camLock?.specter && !scoped && !(shoulder && gunOn) ? 0.05 : -1.3, 1.3);
   running = (sprintOn && tilt > 0.97) || keys.ShiftLeft || keys.ShiftRight;
   $('stick').classList.toggle('run', sprintOn && Math.hypot(stick.x, stick.z) > 0.97);
   const len = Math.max(1, Math.hypot(x, z));
@@ -1813,6 +1814,562 @@ function updateCable() {
   for (const id of cableItems.keys()) if (id !== 'me' && !others.has(id)) placeCable(id, null, false);
 }
 
+// ----- Gun table: mesa, tindero, baril na may scope. May damage sa target bot lang -----
+const GUN = { x: -10, z: -4 };
+const gunSolid = [GUN.x, GUN.z, 1.3, 0.5], gunMan = [GUN.x, GUN.z - 0.9, 0.45, 0.3];
+let gunTableOn = false, haveGun = false, gunOn = false, scoped = false, gunWait = 0, gunKick = 0, tracerT = 0;
+const MAG = 10, RELOAD = 3; // 10 bala, 3 segundong reload
+let war = false, myHp = 100, myDown = false, myFront = false, myDownAt = 0; // "It's time"
+let ammo = MAG, reloading = 0, gunDown = 0; // gunDown 0..1: baril na nakababa sa tabi pag nakahiga
+let gunDraw = 0; // 0 = nakasukbit sa likod, 1 = nasa kamay
+let haveKnife = false, knifeOn = false, knifeDraw = 0, stabT = 0, stabHit = false; // stabT: natitirang oras ng saksak
+const STAB = 0.42, KNIFE_RANGE = 2.5; // abot mula gitna ng katawan hanggang gitna ng kalaban
+const DRAW = 0.28; // segundo ng paglabas o pagsukbit
+let reloadAt = 0; // nakaraang punto ng reload animation, para isang beses lang ang bawat tunog
+let shoulder = false, shoulderT = 0, scopeT = 0; // shoulder = over-the-shoulder na tanaw; *T = animation 0..1
+const gunTable = new THREE.Group(); gunTable.visible = false; scene.add(gunTable);
+function knifeModel(parent) { // hawakan sa gitna, talim papunta sa -z
+  const m = new THREE.Group();
+  const part = (w, h, d, color, y, z) => box(w, h, d, color, 0, y, z, m);
+  part(0.07, 0.09, 0.2, '#3a2a1c', 0, 0.02); // hawakan
+  part(0.08, 0.17, 0.04, '#111418', 0, -0.1); // harang
+  part(0.03, 0.09, 0.3, '#cfd8dc', 0, -0.27); // talim
+  part(0.03, 0.05, 0.1, '#eceff1', -0.015, -0.46); // dulo
+  parent.add(m);
+  return m;
+}
+function gunModel(parent) {
+  const m = new THREE.Group();
+  const part = (w, h, d, color, y, z) => box(w, h, d, color, 0, y, z, m);
+  part(0.12, 0.16, 0.6, '#2f3640', 0, -0.1); // katawan
+  part(0.07, 0.07, 0.45, '#1b1f27', 0.03, -0.6); // tubo
+  part(0.1, 0.24, 0.12, '#6e4a2e', -0.18, 0.08); // hawakan
+  part(0.1, 0.14, 0.26, '#6e4a2e', -0.04, 0.3); // puluhan
+  part(0.08, 0.08, 0.3, '#111418', 0.14, -0.1); // scope
+  part(0.04, 0.05, 0.04, '#111418', 0.08, -0.1);
+  parent.add(m);
+  return m;
+}
+{
+  const { x, z } = GUN, b = (w, h, d, c, px, py, pz) => box(w, h, d, c, px, py, pz, gunTable);
+  b(2.6, 0.1, 1, '#d7a86e', x, 0.95, z);
+  for (const dx of [-1.15, 1.15]) for (const dz of [-0.35, 0.35]) b(0.14, 0.9, 0.14, '#7a4a2b', x + dx, 0.45, z + dz);
+  { const m = gunModel(gunTable); m.position.set(x - 0.65, 1.07, z); m.rotation.set(0, Math.PI / 2, Math.PI / 2); }
+  { const k = knifeModel(gunTable); k.position.set(x + 0.65, 1.04, z); k.rotation.set(0, Math.PI / 2, Math.PI / 2); k.scale.setScalar(1.4); }
+  // Ang tindero
+  b(0.9, 0.9, 0.5, '#4b6b3a', x, 1.15, z - 0.9);
+  b(0.6, 0.6, 0.6, '#c99066', x, 1.9, z - 0.9);
+  b(0.68, 0.22, 0.68, '#33402a', x, 2.25, z - 0.9);
+  for (const k of [-1, 1]) {
+    b(0.1, 0.1, 0.05, '#14213d', x + k * 0.13, 1.95, z - 0.58);
+    b(0.35, 0.75, 0.4, '#c99066', x + k * 0.65, 1.2, z - 0.9);
+    b(0.35, 0.75, 0.4, '#37474f', x + k * 0.23, 0.37, z - 0.9);
+  }
+  const sign = nameTag('🔫 GUN 🔪 KNIFE', '#7f1d1d'); sign.position.set(x, 2.9, z - 0.9); gunTable.add(sign);
+}
+const myGun = gunModel(scene); myGun.visible = false;
+const clip = new THREE.Group(); myGun.add(clip); clip.position.set(0, -0.15, -0.22); // magazine ng palaso
+box(0.09, 0.18, 0.14, '#3b4252', 0, 0, 0, clip);
+for (const z of [-0.04, 0, 0.04]) box(0.03, 0.04, 0.03, '#ffc93c', 0, 0.1, z, clip);
+const tracer = box(0.03, 0.03, 1, '#ffe066', 0, 0, 0); tracer.material = new THREE.MeshBasicMaterial({ color: '#ffe066' }); tracer.visible = false;
+const holes = Array.from({ length: 12 }, () => {
+  const m = box(0.09, 0.09, 0.09, '#14213d', 0, 0, 0); m.visible = false; return m;
+});
+let holeNext = 0;
+const pops = []; // lumulutang na numero ng damage, nawawala agad
+function damagePop(at, head) {
+  const s = nameTag(head ? '-50 HEAD' : '-25', head ? '#b91c1c' : '#a16207');
+  s.scale.set(1, 0.25, 1); s.position.copy(at); s.material.depthTest = false; scene.add(s);
+  pops.push({ s, t: 0.6 });
+}
+const scopeView = Object.assign(document.createElement('div'), { id: 'scopeView', hidden: true });
+const aimDot = Object.assign(document.createElement('div'), { id: 'aimDot', hidden: true });
+const scopeBtn = Object.assign(document.createElement('button'), { id: 'gunScope', type: 'button', textContent: '🔭', hidden: true });
+const fireBtn = Object.assign(document.createElement('button'), { id: 'gunFire', type: 'button', textContent: '🔥', hidden: true });
+scopeBtn.setAttribute('aria-label', 'Scope'); fireBtn.setAttribute('aria-label', 'Putok');
+const shoulderBtn = Object.assign(document.createElement('button'), { id: 'gunShoulder', type: 'button', textContent: '🎯', hidden: true });
+shoulderBtn.setAttribute('aria-label', 'Tanaw sa likod ng balikat');
+const reloadBtn = Object.assign(document.createElement('button'), { id: 'gunReload', type: 'button', hidden: true });
+const scopeFireBtn = Object.assign(document.createElement('button'), { id: 'gunScopeFire', type: 'button', textContent: '🎯🔥', hidden: true });
+reloadBtn.setAttribute('aria-label', 'Reload'); scopeFireBtn.setAttribute('aria-label', 'Scope, puputok pag binitawan');
+document.body.append(scopeView, aimDot, scopeBtn, fireBtn, shoulderBtn, reloadBtn, scopeFireBtn);
+function takeGun() {
+  haveGun = !haveGun; scoped = false; gunOn = false;
+  if (haveGun) holdGun();
+  toast(haveGun ? '🔫 Nasa slot na ang baril (7 para itago o ilabas)' : 'Ibinalik ang baril');
+}
+function holdGun() {
+  gunOn = true; knifeOn = false; cableOn = false; plankOn = false; pickPlank(null);
+  if (mine() && basket.held) send({ type: 'basket', action: 'hold' });
+}
+const gunSlot = Object.assign(document.createElement('button'), { id: 'gunSlot', type: 'button', className: 'slot', innerHTML: '<span>🔫</span>', hidden: true });
+gunSlot.setAttribute('aria-label', 'Baril');
+$('hotbar').append(gunSlot);
+function toggleGun() {
+  if (!joined || !haveGun) return toast('Kumuha muna ng baril sa Gun Table.');
+  if (gunOn) gunOn = scoped = false; else holdGun();
+}
+tap(gunSlot, toggleGun);
+addEventListener('keydown', e => { if (e.code === 'Digit7' && !e.repeat && e.target.tagName !== 'INPUT' && gunTableOn) toggleGun(); });
+// Mga braso sa first person: dalawang kamay ang hawak, parang crossbow
+const gunArms = new THREE.Group();
+for (const [from, to] of [[[0.02, -0.22, 0.12], [0.2, -0.45, 0.42]], [[-0.05, -0.17, -0.25], [-0.42, -0.45, 0.12]]]) {
+  const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to);
+  const arm = box(0.11, 0.11, a.distanceTo(b), '#e0ac7e', 0, 0, 0, gunArms);
+  arm.position.lerpVectors(a, b, 0.5); arm.lookAt(b);
+}
+myGun.add(gunArms);
+// hindi nagiging itim ang hawak na baril pag gabi
+myGun.traverse(o => { if (o.isMesh) o.material.emissive.copy(o.material.color).multiplyScalar(0.35); });
+const gunLast = new THREE.Vector3();
+let gunStep = 0, gunBob = 0, armsPosed = false;
+const ARM_DOWN = new THREE.Vector3(0, -1, 0);
+// Puwesto sa likod (ayon sa katawan): pahilis, tubo pataas sa kanang balikat
+const BACK_DIR = new THREE.Vector3(0.6, 0.8, 0), BACK_AT = BACK_DIR.clone().multiplyScalar(-0.2).setZ(-0.34);
+const BACK_TURN = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(
+  new THREE.Vector3(0, 0, 1), new THREE.Vector3(-0.8, 0.6, 0), BACK_DIR.clone().negate()));
+const backSpot = new THREE.Vector3(), backTurn = new THREE.Quaternion(), armTurn = new THREE.Quaternion();
+function setGunTable(on) {
+  gunTableOn = on; gunTable.visible = on;
+  for (const s of [gunSolid, gunMan]) {
+    const i = solids.indexOf(s);
+    if (on && i < 0) solids.push(s); else if (!on && i >= 0) solids.splice(i, 1);
+  }
+  if (!on) haveGun = gunOn = scoped = haveKnife = knifeOn = false;
+}
+bake(gunTable, [...gunTable.children]);
+setGunTable(true); // parte na ng laro; pwedeng i-off sa Debug
+const gunBusy = () => myDown || bench.active || director.running || restGoal === 2 || gunDown > 0 || (camLock?.specter && !camLock.hold);
+const gunRay = new THREE.Raycaster(), muzzle = new THREE.Vector3(), aimAt = new THREE.Vector3(), aimDir = new THREE.Vector3();
+function shoot() {
+  if (!gunOn || gunBusy() || gunWait > 0 || reloading > 0) return;
+  endEmote(); // gagamitin ang baril: tapos na ang emote
+  if (gunDraw < 1) return; // hinuhugot pa mula sa likod
+  if (!ammo) { gunWait = 0.4; beep(90); return toast('Ubos na ang bala. Pindutin ang Reload.'); }
+  ammo--; gunWait = 0.18; gunKick = 0.12; tracerT = 0.07;
+  const first = (!player.visible || scoped || shoulderT > 0.5) && !camLock; // sa gitna ng screen ang tama
+  camera.updateMatrixWorld();
+  gunRay.near = 0;
+  if (first && player.visible) gunRay.near = Math.max(0, camera.position.distanceTo(pos) - 0.5); // huwag tamaan ang nasa likod mo
+  if (first) gunRay.setFromCamera(new THREE.Vector2(0, 0), camera);
+  else {
+    if (!seat) player.rotation.y = yaw + Math.PI;
+    gunRay.setFromCamera(new THREE.Vector2(0, 0), camera); // para sa mga sprite
+    gunRay.set(aimAt.set(pos.x, pos.y + 1.4, pos.z), aimDir.set(-Math.sin(yaw), 0, -Math.cos(yaw)));
+  }
+  gunRay.far = 60;
+  const mineOrHidden = o => { for (; o; o = o.parent) if (!o.visible || o === player || o === myGun || o === myKnife || o === tracer || o === foeTracer) return true; return false; };
+  // kaninong katawan ang tinamaan (undefined pag pader, lupa o gamit)
+  const ownerOf = o => { while (o.parent && o.parent !== scene) o = o.parent; return [...others.values()].find(p => p.body === o); };
+  const hit = gunRay.intersectObjects(scene.children, true).find(h => h.object.isMesh && !mineOrHidden(h.object) && !ownerOf(h.object)?.t.down);
+  aimAt.copy(hit ? hit.point : gunRay.ray.at(60, aimDir));
+  muzzle.set(0, 0.03, -0.85).applyQuaternion(myGun.quaternion).add(myGun.position);
+  tracer.position.lerpVectors(muzzle, aimAt, 0.5); tracer.scale.z = muzzle.distanceTo(aimAt); tracer.lookAt(aimAt); tracer.visible = true;
+  const victim = hit && ownerOf(hit.object);
+  if (victim?.t.hp !== undefined) { // target bot: damage, walang butas na maiiwan sa ere
+    const head = victim.body.worldToLocal(hit.point.clone()).y > 1.6;
+    const d = gunRay.ray.direction, len = Math.hypot(d.x, d.z) || 1, dx = d.x / len, dz = d.z / len; // palayo sa bumaril
+    if (victim.t.id < 0 && victim.t.id !== -1000) botHit(victim.t.name, head, dx, dz); // sa akin ang bot
+    else send({ type: 'hit', id: victim.t.id, head, dx, dz }); // sa may-ari ng bot, padaan sa server
+    damagePop(hit.point, head); beep(900, 1200);
+  } else if (hit && !victim) { // butas sa pader o gamit lang, hindi sa tao
+    const m = holes[holeNext++ % holes.length]; m.position.copy(hit.point); m.visible = true; m.userData.left = 6;
+  }
+  beep(140, 90);
+}
+const botHit = (name, head, dx, dz) => bots.hit(name, head, dx, dz);
+// Putok ni TaNga: guhit ng bala mula sa kanya papunta sa target
+const foeTracer = box(0.04, 0.04, 1, '#ff5722', 0, 0, 0); foeTracer.material = new THREE.MeshBasicMaterial({ color: '#ff5722' }); foeTracer.visible = false;
+let foeTimer = 0;
+function foeShot({ from, to }) {
+  const a = new THREE.Vector3(from.x, from.y + 1.4, from.z), b = new THREE.Vector3(to.x, to.y + 1.3, to.z);
+  foeTracer.position.lerpVectors(a, b, 0.5); foeTracer.scale.z = a.distanceTo(b); foeTracer.lookAt(b); foeTracer.visible = true;
+  clearTimeout(foeTimer); foeTimer = setTimeout(() => foeTracer.visible = false, 150);
+  beep(140, 90);
+}
+// Sariling health bar habang It's time
+const hpHud = Object.assign(document.createElement('div'), { hidden: true });
+hpHud.style.cssText = 'position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:5;width:180px;padding:5px 8px;border-radius:12px;background:#14213dee;color:#fff;font:700 13px Fredoka,sans-serif;text-align:center;pointer-events:none';
+hpHud.innerHTML = '<span></span><i style="display:block;height:8px;margin-top:3px;border-radius:4px"></i>';
+document.body.append(hpHud);
+function setMyHealth(p) {
+  const down = !!p.down;
+  if (down && !myDown) { myDownAt = performance.now(); myFront = !!p.front; scoped = false; reloading = 0; endEmote(); }
+  if (!down && myDown) { // respawn
+    player.rotation.x = 0;
+    if (p.hp !== undefined) { seat = null; myAnim.sit = 0; restart(); ammo = MAG; }
+  }
+  if (down !== myDown) {
+    clearInterval(respawnTimer);
+    respawnBox.hidden = !down;
+    if (down) { paintRespawn(); respawnTimer = setInterval(paintRespawn, 200); }
+  }
+  myDown = down; myHp = p.hp ?? 100;
+  hpHud.hidden = p.hp === undefined;
+  hpHud.firstChild.textContent = down ? '💀 Natumba ka!' : `❤️ ${myHp}`;
+  Object.assign(hpHud.lastChild.style, { width: `${myHp}%`, background: myHp > 50 ? '#22c55e' : myHp > 25 ? '#eab308' : '#ef4444' });
+}
+// Countdown pag patay: kusang babalik pagkalipas ng 5 segundo
+const respawnBox = Object.assign(document.createElement('div'), { hidden: true });
+respawnBox.style.cssText = 'position:fixed;left:50%;top:55%;transform:translate(-50%,-50%);z-index:6;min-width:180px;padding:14px 24px;border:2px solid #fff;border-radius:16px;background:#b91c1c;color:#fff;font:700 18px Fredoka,sans-serif;text-align:center;pointer-events:none';
+document.body.append(respawnBox);
+let respawnTimer = 0;
+function paintRespawn() {
+  const left = Math.ceil((5000 - (performance.now() - myDownAt)) / 1000);
+  respawnBox.textContent = left > 0 ? `⏳ Respawn sa ${left}...` : '🔄 Bumabalik...';
+}
+// Baril na hawak ni TaNga: nasa harap ng dibdib at kapit ng dalawang kamay; nawawala pag natumba o nag-e-emote
+function botGun(o) {
+  if (o.t.gun && !o.gun) {
+    // Object3D (hindi Group) ang lalagyan: ang mga Group sa katawan ay binibilang na braso at binti
+    o.gun = new THREE.Object3D(); o.body.add(o.gun); gunModel(o.gun);
+    o.gun.position.set(0.06, 1.35, 0.42); o.gun.rotation.y = Math.PI;
+    o.gun.traverse(m => { if (m.isMesh) m.material.emissive.copy(m.material.color).multiplyScalar(0.35); });
+  }
+  if (!o.gun) return;
+  const hold = !!o.t.gun && !o.t.down && !(o.anim.emoteT > 0) && o.anim.rest < 0.001 && !o.t.s;
+  o.gun.visible = hold;
+  const arms = o.body.children.filter(c => c.isGroup).slice(2, 4);
+  if (!hold) { // ibalik sa dati ang mga braso
+    if (o.armsPosed) for (const arm of arms) { arm.rotation.y = 0; arm.scale.y = 1; }
+    o.armsPosed = false;
+    return;
+  }
+  // kanang kamay sa hawakan, kaliwa sa ilalim ng tubo
+  o.gun.updateMatrix();
+  [[0, -0.17, 0.08], [0, -0.1, -0.16]].forEach((grip, i) => {
+    const arm = arms[i], to = new THREE.Vector3(...grip).applyMatrix4(o.gun.matrix).sub(arm.position);
+    const far = to.length();
+    arm.quaternion.setFromUnitVectors(ARM_DOWN, to.divideScalar(far));
+    arm.scale.y = THREE.MathUtils.clamp(far / 0.75, 0.85, 1.25);
+  });
+  o.armsPosed = true;
+}
+// Tumutumba ang sarili mong katawan
+function myDeathPose() {
+  if (!myDown) return;
+  const k = Math.min(1, (performance.now() - myDownAt) / 400);
+  player.rotation.order = 'YXZ';
+  player.rotation.x = (myFront ? 1 : -1) * Math.PI / 2 * k * k;
+}
+const endEmote = () => { myAnim.emoteT = myAnim.stow = 0; };
+function reload() {
+  if (!gunOn || gunBusy() || reloading > 0 || ammo === MAG) return;
+  reloading = RELOAD; beep(300, 200);
+}
+function updateGun(dt) {
+  const lying = restGoal === 2 || myAnim.rest > 1.2;
+  gunDown = haveGun ? THREE.MathUtils.clamp(gunDown + (lying ? dt : -dt) / 0.45, 0, 1) : 0;
+  // Nakasukbit sa likod pag hindi hawak o habang nag-e-emote; hinuhugot pag gagamitin na
+  myAnim.stow = Math.max(0, (myAnim.stow || 0) - dt); // costume emote
+  const emoting = myAnim.emoteT > 0 || myAnim.w > 0.3 || myAnim.stow > 0;
+  gunDraw = !haveGun ? 0 : scoped ? 1 : THREE.MathUtils.clamp(gunDraw + (gunOn && !emoting ? dt : -dt) / DRAW, 0, 1);
+  if (!ammo) reload(); // auto reload pag ubos
+  if (reloading > 0) {
+    if (!gunOn) reloading = 0; // binitawan ang baril: kanselado
+    else if (gunDraw === 1 && (reloading -= dt) <= 0) { reloading = 0; ammo = MAG; beep(500, 800); }
+  }
+  const label = reloading ? `⏳ ${Math.ceil(reloading)}` : `🔄 ${ammo}/${MAG}`;
+  if (reloadBtn.textContent !== label) reloadBtn.textContent = label;
+  freeArms();
+  gunWait -= dt; gunKick = Math.max(0, gunKick - dt); tracerT -= dt;
+  const speed = dt > 0 ? Math.min(12, Math.hypot(pos.x - gunLast.x, pos.z - gunLast.z) / dt) : 0;
+  gunLast.copy(pos);
+  gunStep += dt * (speed > 0.5 ? 5 + speed * 0.8 : 0);
+  gunBob += ((speed > 0.5 ? 1 : 0) - gunBob) * Math.min(1, dt * 8);
+  if (tracerT <= 0) tracer.visible = false;
+  for (const m of holes) if (m.visible && (m.userData.left -= dt) <= 0) m.visible = false;
+  for (let i = pops.length - 1; i >= 0; i--) {
+    const p = pops[i];
+    p.s.position.y += dt * 1.2;
+    if ((p.t -= dt) > 0) continue;
+    scene.remove(p.s); p.s.material.map.dispose(); p.s.material.dispose(); pops.splice(i, 1);
+  }
+  if (gunOn && (plankOn || cableOn || (mine() && basket.held))) gunOn = false; // isa lang ang hawak
+  gunSlot.hidden = !gunTableOn;
+  gunSlot.classList.toggle('full', haveGun);
+  gunSlot.classList.toggle('on', gunOn);
+  gunSlot.setAttribute('aria-pressed', gunOn);
+  const show = joined && gunOn && !gunBusy();
+  if (!show || camLock) scoped = false;
+  fireBtn.hidden = reloadBtn.hidden = !show; scopeBtn.hidden = scopeFireBtn.hidden = !show || !!camLock;
+  scopeFireBtn.setAttribute('aria-pressed', String(scoped && (scopeHold?.btn ?? lockBtn) === scopeFireBtn));
+  scopeBtn.setAttribute('aria-pressed', String(scoped));
+  const zoomK = THREE.MathUtils.smoothstep(scopeT, 0, 1);
+  scopeView.hidden = scopeT <= 0;
+  scopeView.style.opacity = zoomK; scopeView.style.scale = 1.6 - 0.6 * zoomK; // sumasara ang lente papasok
+  aimDot.hidden = !show || scoped || (player.visible && shoulderT < 0.5) || !!camLock;
+  shoulderBtn.hidden = !show || !!camLock || !dist || !(player.visible || scopeT > 0); // wala sa first person
+  shoulderBtn.setAttribute('aria-pressed', String(shoulder));
+  // Third person: kita rin sa likod. First person: habang nasa kamay o gumagalaw lang
+  myGun.visible = joined && haveGun && scopeT < 0.5 && !bench.active && (player.visible || gunDraw > 0 || gunDown > 0);
+  gunArms.visible = !player.visible && !camLock && !gunDown;
+  clip.visible = true; clip.position.set(0, -0.15, -0.22); clip.rotation.x = 0;
+  if (!myGun.visible) return;
+  // Reload: kiling, hulog ang lumang magazine, salpak ng bago, hila ng tali, balik
+  const rt = reloading && gunDraw === 1 ? 1 - reloading / RELOAD : 0, smooth = THREE.MathUtils.smoothstep;
+  const bump = (a, b) => rt > a && rt < b ? Math.sin(Math.PI * (rt - a) / (b - a)) : 0;
+  const tilt = smooth(rt, 0, 0.14) * (1 - smooth(rt, 0.86, 1)), pull = smooth(rt, 0.15, 0.35) * (1 - smooth(rt, 0.48, 0.68));
+  const passed = at => reloadAt < at && rt >= at;
+  if (passed(0.17)) beep(220);
+  if (passed(0.68)) beep(420, 620);
+  if (passed(0.79)) beep(760);
+  reloadAt = rt;
+  const load = () => {
+    if (!rt) return;
+    myGun.rotateZ(tilt * 0.65); myGun.rotateX(-tilt * 0.4 + bump(0.66, 0.74) * 0.22); // alog pag salpak
+    myGun.translateY(tilt * 0.05); myGun.translateZ(bump(0.72, 0.86) * 0.11); // hila paatras
+    if (rt < 0.45) { // lumang magazine: nahuhulog
+      const k = smooth(rt, 0.15, 0.4);
+      clip.position.y -= k * k * 0.8; clip.rotation.x = k * 1.4; clip.visible = k < 0.95;
+    } else { // bago: umaakyat mula sa baba
+      const k = 1 - smooth(rt, 0.45, 0.68);
+      clip.position.y -= k * 0.45; clip.position.z += k * 0.08;
+    }
+  };
+  if (!player.visible && !camLock && !gunDown) { // first person
+    camera.updateMatrixWorld();
+    // nasa kanang gilid, nakatutok papasok sa gitna (hawak-crossbow)
+    const side = Math.min(0.34, 0.2 * camera.aspect); // hindi lalampas sa screen pag patayo ang phone
+    camera.localToWorld(myGun.position.set(side + Math.sin(gunStep) * 0.022 * gunBob,
+      -0.2 + Math.abs(Math.cos(gunStep)) * 0.035 * gunBob + gunKick * 0.25, -0.62 + gunKick));
+    myGun.quaternion.copy(camera.quaternion);
+    myGun.rotateY(0.2); myGun.rotateX(0.06 + gunKick * 1.2); myGun.rotateZ(0.12);
+    load();
+    const away = 1 - THREE.MathUtils.smoothstep(gunDraw, 0, 1); // pababa at paatras, papunta sa likod
+    if (away && !gunDown) {
+      myGun.position.add(aimDir.set(0.22, -0.55, 0.4).multiplyScalar(away).applyQuaternion(camera.quaternion));
+      myGun.rotateX(away * 1.1); myGun.rotateZ(-away * 0.6);
+    }
+  } else {
+    // third person: nasa harap ng dibdib ang baril, tumatalbog, at kapit ng dalawang kamay
+    const arms = player.children.filter(c => c.isGroup).slice(2), side = Math.sign(arms[0].position.x) || 1;
+    const bounce = Math.abs(Math.cos(gunStep)) * 0.09 * gunBob;
+    const at = new THREE.Vector3(side * 0.06, arms[0].position.y - 0.32 + bounce + gunKick * 0.4, 0.42 - gunKick);
+    const down = THREE.MathUtils.smoothstep(gunDown, 0, 1);
+    at.lerp(new THREE.Vector3(side * 1.15, 0.08, -0.2), down); // sa lupa, sa tabi niya
+    player.updateWorldMatrix(true, false);
+    player.localToWorld(myGun.position.copy(at));
+    player.getWorldQuaternion(myGun.quaternion);
+    myGun.rotateY(Math.PI); myGun.rotateX(gunKick * 1.5 + bounce * 0.8);
+    load();
+    const out = Math.max(THREE.MathUtils.smoothstep(gunDraw, 0, 1), down); // 0 = likod, 1 = harap (o nasa lupa)
+    if (out < 1) { // dadaan sa gilid ng kanang balikat
+      const torso = player.children[0], arc = Math.sin(Math.PI * out);
+      torso.updateWorldMatrix(false, false);
+      torso.localToWorld(backSpot.copy(BACK_AT));
+      myGun.position.lerpVectors(backSpot, myGun.position, out);
+      myGun.position.add(aimDir.set(side * 0.7 * arc, 0.3 * arc, 0).applyQuaternion(player.quaternion));
+      myGun.quaternion.slerpQuaternions(torso.getWorldQuaternion(backTurn).multiply(BACK_TURN), myGun.quaternion, out);
+    }
+    myGun.rotateZ(Math.PI / 2 * down); // nakatagilid sa lupa
+    if (gunDown > 0.6) return; // nabitawan na, malaya na ang mga kamay
+    // kanang kamay sa hawakan, kaliwa sa ilalim ng tubo (z pabaliktad dahil nakaharap ang baril sa +z ng katawan)
+    // Sa paghugot at pagsukbit, ang kanang kamay ang nagdadala; huli sumasama ang kaliwa
+    const reach = [THREE.MathUtils.smoothstep(gunDraw, 0, 0.35), THREE.MathUtils.smoothstep(gunDraw, 0.6, 1)];
+    myGun.updateWorldMatrix(false, false);
+    [[0, -0.17, 0.08], [0, -0.1, -0.16]].forEach((grip, i) => {
+      if (!reach[i]) return;
+      const arm = arms[i], to = player.worldToLocal(myGun.localToWorld(new THREE.Vector3(...grip)));
+      if (i) to.y -= pull * 0.28;
+      const far = to.sub(arm.position).length();
+      arm.quaternion.slerp(armTurn.setFromUnitVectors(ARM_DOWN, to.divideScalar(far)), reach[i]);
+      arm.scale.y = THREE.MathUtils.lerp(1, THREE.MathUtils.clamp(far / 0.75, 0.85, 1.25), reach[i]); // konting unat para umabot
+    });
+    armsPosed = true;
+  }
+}
+// ibalik sa dati ang mga braso pag wala nang hawak
+function freeArms() {
+  if (!armsPosed) return;
+  armsPosed = false;
+  for (const arm of player.children.filter(c => c.isGroup).slice(2)) { arm.rotation.y = 0; arm.scale.y = 1; }
+}
+// ----- Kutsilyo: nakasukbit sa likod, hinuhugot, pang-malapitan lang -----
+const myKnife = knifeModel(scene); myKnife.visible = false;
+const knifeArm = box(0.11, 0.11, 0.5, '#e0ac7e', 0.1, -0.12, 0.3, myKnife); knifeArm.rotation.set(0.42, 0.34, 0); // braso sa first person
+myKnife.traverse(o => { if (o.isMesh) o.material.emissive.copy(o.material.color).multiplyScalar(0.35); });
+const stabBtn = Object.assign(document.createElement('button'), { id: 'knifeStab', type: 'button', textContent: '🗡️', hidden: true });
+stabBtn.setAttribute('aria-label', 'Hiwa');
+document.body.append(stabBtn);
+const knifeSlot = Object.assign(document.createElement('button'), { id: 'knifeSlot', type: 'button', className: 'slot', innerHTML: '<span>🔪</span>', hidden: true });
+knifeSlot.setAttribute('aria-label', 'Kutsilyo');
+$('hotbar').append(knifeSlot);
+function holdKnife() {
+  knifeOn = true; gunOn = scoped = false; cableOn = false; plankOn = false; pickPlank(null);
+  if (mine() && basket.held) send({ type: 'basket', action: 'hold' });
+}
+function takeKnife() {
+  haveKnife = !haveKnife; knifeOn = false; stabT = 0;
+  if (haveKnife) holdKnife();
+  toast(haveKnife ? '🔪 Nasa slot na ang kutsilyo (8 para itago o ilabas, R para humiwa)' : 'Ibinalik ang kutsilyo');
+}
+function toggleKnife() {
+  if (!joined || !haveKnife) return toast('Kumuha muna ng kutsilyo sa mesa.');
+  if (knifeOn) knifeOn = false; else holdKnife();
+}
+// Mga puwesto ng kutsilyo: [oras 0..1, x, y, z, rx (taas ng talim), ry, rz (hilig)]
+const SLASH_FP = [ // first person (ayon sa camera): nakataas sa kanan, hiwa pababang pakaliwa
+  [0, 1, -0.17, -0.55, 1.15, 0.3, 0.3], [0.2, 1.4, -0.02, -0.5, 1.45, 0.3, -0.7], [0.36, 0.1, -0.11, -0.72, 0.55, 0.4, 0.5],
+  [0.5, -0.5, -0.29, -0.68, -0.1, 0.5, 1.4], [0.64, -0.8, -0.38, -0.6, -0.3, 0.6, 1.8], [1, 1, -0.17, -0.55, 1.15, 0.3, 0.3]];
+const SLASH_TP = [ // third person (ayon sa katawan; y mula sa balikat)
+  [0, 0.55, -0.25, 0.6, 1.3, 0.2, 0.25], [0.2, 0.85, 0.15, 0.35, 1.7, 0.2, -0.6], [0.36, 0.35, -0.1, 0.75, 0.6, 0.4, 0.5],
+  [0.5, 0.1, -0.4, 0.65, -0.1, 0.5, 1.4], [0.64, 0, -0.5, 0.55, -0.4, 0.6, 1.8], [1, 0.55, -0.25, 0.6, 1.3, 0.2, 0.25]];
+function slashAt(keys, k) {
+  const i = Math.max(1, keys.findIndex(f => f[0] >= k)), a = keys[i - 1], b = keys[i];
+  const t = THREE.MathUtils.smoothstep(k, a[0], b[0]);
+  return a.map((v, j) => THREE.MathUtils.lerp(v, b[j], t));
+}
+const knifeTurn = new THREE.Quaternion(), knifeEuler = new THREE.Euler(0, 0, 0, 'ZXY');
+// Puting guhit ng hiwa (hindi tinatamaan ng bala)
+const slashFx = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.27, 20, 1, 0.25, 2.3),
+  new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
+slashFx.raycast = () => {}; slashFx.visible = false; scene.add(slashFx);
+function stab() {
+  if (!knifeOn || gunBusy() || stabT > 0) return;
+  endEmote();
+  if (knifeDraw < 1) return;
+  stabT = STAB; stabHit = false; beep(260, 120);
+  if (!seat && !camLock) { // humarap sa kalaban kung may abot
+    const near = knifeTarget();
+    player.rotation.y = near ? Math.atan2(near.o.body.position.x - pos.x, near.o.body.position.z - pos.z) : yaw + Math.PI;
+  }
+}
+// Pinakamalapit na kalaban sa harap, abot ng kutsilyo at walang pader sa pagitan
+// Sapat na ang nakaharap ang camera O ang katawan (kalahating bilog); pag dikit na, kahit saang gilid
+function knifeTarget() {
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw), bx = Math.sin(player.rotation.y), bz = Math.cos(player.rotation.y);
+  return [...others.values()].filter(o => o.t.hp !== undefined && !o.t.down).map(o => {
+    const p = o.body.position, dx = p.x - pos.x, dz = p.z - pos.z;
+    return { o, d: Math.hypot(dx, dz), ahead: dx * fx + dz * fz > 0 || dx * bx + dz * bz > 0, dy: Math.abs(p.y - pos.y) };
+  }).filter(c => c.d <= KNIFE_RANGE && (c.ahead || c.d < 1.2) && c.dy < 1.4).sort((a, b) => a.d - b.d)[0];
+}
+function knifeStrike() {
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw), from = new THREE.Vector3(pos.x, pos.y + 1.1, pos.z);
+  const near = knifeTarget();
+  if (!near) return;
+  const victim = near.o, to = victim.body.position.clone(); to.y += 1.1;
+  camera.updateMatrixWorld(); gunRay.setFromCamera(new THREE.Vector2(0, 0), camera); // para sa mga sprite
+  const blocked = [0.5, 1.1, 1.8].every(h => {
+    const end = victim.body.position.clone(); end.y += h;
+    gunRay.set(from, end.clone().sub(from).normalize()); gunRay.near = 0; gunRay.far = from.distanceTo(end);
+    return gunRay.intersectObjects(scene.children, true).some(hit => {
+      if (!hit.object.isMesh) return false;
+      for (let o = hit.object; o; o = o.parent) if (!o.visible || o === player || o === myGun || o === myKnife || o === victim.body) return false;
+      return true;
+    });
+  });
+  if (blocked) return;
+  const dx = near.d ? (victim.body.position.x - pos.x) / near.d : fx, dz = near.d ? (victim.body.position.z - pos.z) / near.d : fz;
+  if (victim.t.id < 0 && victim.t.id !== -1000) botHit(victim.t.name, false, dx, dz);
+  else send({ type: 'hit', id: victim.t.id, head: false, dx, dz });
+  damagePop(to, false); beep(700, 300);
+}
+function updateKnife(dt) {
+  if (knifeOn && (gunOn || plankOn || cableOn || (mine() && basket.held))) knifeOn = false; // isa lang ang hawak
+  const emoting = myAnim.emoteT > 0 || myAnim.w > 0.3 || myAnim.stow > 0;
+  knifeDraw = !haveKnife ? 0 : THREE.MathUtils.clamp(knifeDraw + (knifeOn && !emoting && !gunBusy() ? dt : -dt) / DRAW, 0, 1);
+  if (knifeDraw < 1) stabT = 0;
+  let k = 0; // 0 = nakahanda, 0..1 = humihiwa
+  if (stabT > 0) {
+    stabT = Math.max(0, stabT - dt);
+    k = 1 - stabT / STAB;
+    if (k >= 0.4 && !stabHit) { stabHit = true; knifeStrike(); }
+  }
+  knifeSlot.hidden = !gunTableOn;
+  knifeSlot.classList.toggle('full', haveKnife);
+  knifeSlot.classList.toggle('on', knifeOn);
+  knifeSlot.setAttribute('aria-pressed', knifeOn);
+  stabBtn.hidden = !(joined && knifeOn && !gunBusy());
+  myKnife.visible = joined && haveKnife && scopeT < 0.5 && !bench.active && (player.visible || knifeDraw > 0);
+  const first = !player.visible && !camLock;
+  knifeArm.visible = first;
+  slashFx.visible = myKnife.visible && k > 0.24 && k < 0.7;
+  if (!myKnife.visible) return;
+  const out = THREE.MathUtils.smoothstep(knifeDraw, 0, 1); // 0 = likod, 1 = kamay
+  if (first) {
+    camera.updateMatrixWorld();
+    const side = Math.min(0.3, 0.18 * camera.aspect);
+    const [, x, y, z, rx, ry, rz] = slashAt(SLASH_FP, k);
+    camera.localToWorld(myKnife.position.set(side * x + (1 - out) * 0.22, y - (1 - out) * 0.55, z + (1 - out) * 0.3));
+    myKnife.quaternion.copy(camera.quaternion).multiply(knifeTurn.setFromEuler(knifeEuler.set(rx - (1 - out) * 1.6, ry, rz)));
+    if (slashFx.visible) {
+      camera.localToWorld(slashFx.position.set(0, -0.14, -0.7));
+      slashFx.quaternion.copy(camera.quaternion); slashFx.scale.setScalar(Math.min(1, camera.aspect));
+      slashFx.material.opacity = 0.75 * Math.sin(Math.PI * (k - 0.24) / 0.46);
+    }
+    return;
+  }
+  const arms = player.children.filter(c => c.isGroup).slice(2), arm = arms[0], side = Math.sign(arm.position.x) || 1;
+  const torso = player.children[0];
+  player.updateWorldMatrix(true, false); torso.updateWorldMatrix(false, false);
+  const [, x, y, z, rx, ry, rz] = slashAt(SLASH_TP, k);
+  player.localToWorld(myKnife.position.set(side * x, arm.position.y + y, z));
+  player.getWorldQuaternion(myKnife.quaternion);
+  myKnife.rotateY(Math.PI);
+  myKnife.quaternion.multiply(knifeTurn.setFromEuler(knifeEuler.set(rx, -side * ry, -side * rz)));
+  if (slashFx.visible) {
+    player.localToWorld(slashFx.position.set(side * 0.15, arm.position.y - 0.2, 0.9));
+    player.getWorldQuaternion(slashFx.quaternion); slashFx.rotateY(Math.PI); slashFx.scale.setScalar(2.2);
+    slashFx.material.opacity = 0.75 * Math.sin(Math.PI * (k - 0.24) / 0.46);
+  }
+  if (out < 1) { // sukbitan sa ibabang likod, talim pababa
+    const arc = Math.sin(Math.PI * out);
+    torso.localToWorld(backSpot.set(side * 0.12, -0.2, -0.45));
+    myKnife.position.lerpVectors(backSpot, myKnife.position, out);
+    myKnife.position.add(aimDir.set(side * 0.6 * arc, 0, 0).applyQuaternion(player.quaternion));
+    torso.getWorldQuaternion(backTurn).multiply(armTurn.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)));
+    myKnife.quaternion.slerpQuaternions(backTurn, myKnife.quaternion, out);
+  }
+  // kanang kamay ang humuhugot, sumasaksak, at nagsusukbit
+  const reach = knifeOn ? THREE.MathUtils.smoothstep(knifeDraw, 0, 0.3) : THREE.MathUtils.smoothstep(knifeDraw, 0, 0.6);
+  if (!reach) return;
+  myKnife.updateWorldMatrix(false, false);
+  const grip = player.worldToLocal(myKnife.localToWorld(new THREE.Vector3(0, 0, 0.02)));
+  const far = grip.sub(arm.position).length();
+  arm.quaternion.slerp(armTurn.setFromUnitVectors(ARM_DOWN, grip.divideScalar(far)), reach);
+  arm.scale.y = THREE.MathUtils.lerp(1, THREE.MathUtils.clamp(far / 0.75, 0.85, 1.25), reach);
+  armsPosed = true;
+}
+tap(knifeSlot, toggleKnife);
+tap(stabBtn, stab);
+addEventListener('keydown', e => {
+  if (e.repeat || e.target.tagName === 'INPUT') return;
+  if (e.code === 'Digit8' && gunTableOn) toggleKnife();
+  if (e.code === 'KeyR') stab();
+});
+
+tap(fireBtn, shoot);
+// Scope: isang tap = mananatiling naka-scope; long press = habang nakadiin lang. Ang 🎯🔥 ay pumuputok pa pag binitawan. Puwedeng ihila ang daliri para umasinta.
+let scopeHold = null, lockBtn = null; // lockBtn: button na nag-iwan ng scope na naka-ON
+const scopeOff = () => { scopeHold = null; scoped = false; };
+for (const btn of [scopeBtn, scopeFireBtn]) {
+  btn.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (scopeHold || document.body.classList.contains('editLayout') || !gunOn || gunBusy() || camLock) return;
+    scopeHold = { btn, id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now(), was: scoped, moved: 0 };
+    btn.setPointerCapture(e.pointerId);
+    scoped = true; watching = null; endEmote();
+  });
+  btn.addEventListener('pointermove', e => {
+    if (scopeHold?.id !== e.pointerId) return;
+    yaw -= (e.clientX - scopeHold.x) * 0.0021; pitch += (e.clientY - scopeHold.y) * 0.0014;
+    scopeHold.moved += Math.hypot(e.clientX - scopeHold.x, e.clientY - scopeHold.y);
+    scopeHold.x = e.clientX; scopeHold.y = e.clientY;
+  });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(t, e => {
+    if (scopeHold?.id !== e.pointerId) return;
+    const tapped = t === 'pointerup' && !scopeHold.was && scopeHold.moved < 12 && performance.now() - scopeHold.at < 250;
+    if (tapped && scoped) { lockBtn = btn; scopeHold = null; return; } // tap: manatili hanggang sa susunod na pindot
+    if (t === 'pointerup' && btn === scopeFireBtn && scoped) shoot(); // bitaw = putok; cancel = walang putok
+    scopeOff();
+  });
+  btn.addEventListener('contextmenu', e => e.preventDefault()); // walang menu pag long press
+}
+addEventListener('blur', scopeOff);
+tap(reloadBtn, () => { endEmote(); reload(); });
+tap(shoulderBtn, () => { shoulder = !shoulder; watching = null; });
+
 // ----- Sit and door (button or F) -----
 const SEATS = [[15, -9.6, 0], [19, -9.6, 0]];
 for (const x of [-4, 4]) for (const z of [-2.6, -1.4]) SEATS.push([x, z, -Math.sign(x) * Math.PI / 2]);
@@ -1866,6 +2423,8 @@ function actNear() {
   if (!act.hidden) return { goal: 1, label: act.dataset.label, at: null };
   const list = zoneOff.has('house') ? [] : [[17, 1.6, -5, 2.4, doorOpen ? 'Isara ang pinto' : 'Buksan ang pinto']];
   list.push([SHOP.x, 1.6, SHOP.z + 1.1, 1.8, shopLabel()]);
+  if (gunTableOn) list.push([GUN.x - 0.65, 1.7, GUN.z + 0.6, 2.2, haveGun ? 'Ibalik ang baril' : 'Kunin ang baril'],
+    [GUN.x + 0.65, 1.7, GUN.z + 0.6, 2.2, haveKnife ? 'Ibalik ang kutsilyo' : 'Kunin ang kutsilyo']);
   list.push([BENCH.x, 1.7, BENCH.z + 0.6, 2.7, 'Gumawa ng UTP cable']);
   if (basket.holder === null && !zoneOff.has('picnic')) list.push([basket.x, basket.y + 1.5, basket.z, 1.8, 'Kunin ang basket']);
   let best = { goal: 0 };
@@ -1915,6 +2474,10 @@ function target() {
     return { kind: 'door', label: doorOpen ? 'Isara ang pinto' : 'Buksan ang pinto', at: [17, 1.6, -5] };
   if (Math.hypot(pos.x - BENCH.x, pos.z - BENCH.z) < 2.7)
     return { kind: 'bench', label: 'Gumawa ng UTP cable', at: [BENCH.x, 1.7, BENCH.z + 0.6] };
+  if (gunTableOn && Math.hypot(pos.x - GUN.x, pos.z - GUN.z) < 2.2 && pos.y < 2)
+    return pos.x > GUN.x
+      ? { kind: 'knife', label: haveKnife ? 'Ibalik ang kutsilyo' : 'Kunin ang kutsilyo', at: [GUN.x + 0.65, 1.7, GUN.z + 0.6] }
+      : { kind: 'gun', label: haveGun ? 'Ibalik ang baril' : 'Kunin ang baril', at: [GUN.x - 0.65, 1.7, GUN.z + 0.6] };
   if (nearShop()) return { kind: 'shop', label: shopLabel(), at: [SHOP.x, 1.6, SHOP.z + 1.1] };
   return null;
 }
@@ -1922,6 +2485,8 @@ function doAct() {
   if (!joined) return;
   if (seat) return stand();
   const t = target();
+  if (t?.kind === 'gun') return takeGun();
+  if (t?.kind === 'knife') return takeKnife();
   if (t?.kind === 'tele') teleportDown();
   else if (t?.kind === 'obby') send({ type: 'obby', on: !obbyOn });
   else if (t?.kind === 'bench') bench.open();
@@ -2441,6 +3006,10 @@ camOffBtn.className = 'close';
 const specterQuick = document.createElement('button');
 specterQuick.id = 'specterQuick'; specterQuick.type = 'button'; specterQuick.textContent = '👻'; specterQuick.hidden = true;
 specterQuick.setAttribute('aria-label', 'Specter camera');
+// Lalabas sa ilalim ng Specter: nakapirmi ang cam, character mo ang gumagalaw
+const specterHold = document.createElement('button');
+specterHold.id = 'specterHold'; specterHold.type = 'button'; specterHold.textContent = '📌'; specterHold.hidden = true;
+specterHold.setAttribute('aria-label', 'Ipirmi ang camera at igalaw ang character');
 function hideUI(on) {
   if (on) { // ang pambalik ay nasa mismong dating puwesto ng camera menu
     const r = camMenu.getBoundingClientRect();
@@ -2458,6 +3027,8 @@ function syncCamMenu() {
   specterBtn.setAttribute('aria-pressed', String(!!camLock?.specter));
   specterQuick.setAttribute('aria-pressed', String(!!camLock?.specter));
   camFreezeBtn.setAttribute('aria-pressed', String(!!camLock?.freeze));
+  specterHold.hidden = !camLock?.specter;
+  specterHold.setAttribute('aria-pressed', String(!!camLock?.hold));
 }
 const setCamLock = on => {
   if (on) camLock = { pos: camera.position.clone(), quat: camera.quaternion.clone(), yaw, pitch, home: [yaw, pitch], specter: false, freeze: false };
@@ -2491,6 +3062,7 @@ const releaseCam = () => { if (camLock && !camLock.specter && !camLock.freeze) s
 function toggleSpecter() {
   if (!camLock) setCamLock(true); // kailangang nakahinto muna ang camera
   camLock.specter = !camLock.specter;
+  camLock.hold = false; // laging naka-off pag binuksan o pinatay ang Specter
   if (camLock.specter) { // magsimula sa mismong tinitingnan ngayon
     const d = camera.getWorldDirection(new THREE.Vector3());
     yaw = camLock.yaw = Math.atan2(-d.x, -d.z);
@@ -2503,6 +3075,12 @@ tap(specterQuick, () => {
   bounce(specterQuick, 0); toggleSpecter();
   if (camLock?.specter) toast('👻 Joystick = lipad, ⬆️ taas, ⬇️ baba, hila sa screen = tingin');
 });
+tap(specterHold, () => {
+  if (!camLock?.specter) return;
+  bounce(specterHold, 0); camLock.hold = !camLock.hold; syncCamMenu();
+  toast(camLock.hold ? '📌 Nakapirmi ang cam, character mo na ang gumagalaw' : '👻 Camera na ulit ang gumagalaw');
+});
+const flying = () => camLock?.specter && !camLock.hold;
 tap(camFreezeBtn, () => { bounce(camFreezeBtn, 0); if (!camLock) setCamLock(true); camLock.freeze = !camLock.freeze; releaseCam(); });
 tap(hideBtn, () => hideUI(true));
 tap(camOffBtn, () => setCamOpen(false));
@@ -2547,7 +3125,7 @@ function draggable(menu, title, key, bar) { // bar = sariling hawakan (kung mero
     menu.style.maxHeight = '';
     const x = THREE.MathUtils.clamp(at.x, 0, Math.max(0, innerWidth - menu.offsetWidth));
     const y = THREE.MathUtils.clamp(at.y, 0, Math.max(0, innerHeight - Math.min(menu.offsetHeight, 160)));
-    Object.assign(menu.style, { left: `${x}px`, top: `${y}px`, right: 'auto', ...(!['director', 'modMenu'].includes(menu.id) && { width: 'max-content' }), maxWidth: 'calc(100vw - 16px)', maxHeight: `${innerHeight - y - 8}px` });
+    Object.assign(menu.style, { left: `${x}px`, top: `${y}px`, right: 'auto', ...(!['director', 'modMenu'].includes(menu.id) && !menu.classList.contains('toolPanel') && { width: 'max-content' }), maxWidth: 'calc(100vw - 16px)', maxHeight: `${innerHeight - y - 8}px` });
     fit();
     menu.scrollTop = scrolled;
   };
@@ -2612,6 +3190,8 @@ for (const m of plants) m.visible = false;
 grass.anisotropy = 1;
 grass.needsUpdate = true;
 tap(tvDarkBtn, () => { tvDark = !tvDark; setSwitch(tvDarkBtn, !tvDark); });
+const gunBtn = debugSwitch('🔫 Gun table', true);
+tap(gunBtn, () => { setSwitch(gunBtn, !gunTableOn); setGunTable(!gunTableOn); });
 // Debug: X-ray = lumalabo ang mga pader, puno at gamit para makita ang mga player sa likod. Dito lang sa device mo.
 let xray = false, xrayTimer = 0, heat = false, aiTest = false, aiTimer = 0;
 const xraySaved = new Map();
@@ -2689,6 +3269,8 @@ const zoneButtons = zoneList.map(([key, label]) => {
   tap(button, () => send({ type: 'zone', key, on: zoneOff.has(key) }));
   return button;
 });
+const warBtn = debugSwitch("⚔️ It's time", false);
+tap(warBtn, () => send({ type: 'war', on: !war }));
 // Experimental: YouTube -> server -> ikaw lang
 const expLabel = document.createElement('strong'); expLabel.textContent = '🧪 Experimental';
 const relayBtn = debugSwitch('🔁 Server relay (YouTube)', false);
@@ -2707,7 +3289,7 @@ const panes = {};
 for (const [key, label, buttons] of [
   ['tools', 'Tools', [camBtn]],
   ['world', 'World', [nightBtn, freezeBtn, farBtn, pingTagBtn, noPingBtn]],
-  ['debug', 'Debug', [tvDarkBtn, xrayBtn, heatBtn, ...zoneButtons, botBtn, expLabel, relayBtn]],
+  ['debug', 'Debug', [warBtn, gunBtn, tvDarkBtn, xrayBtn, heatBtn, ...zoneButtons, botBtn, expLabel, relayBtn]],
 ]) {
   const tab = document.createElement('button'), pane = panes[key] = document.createElement('div');
   tab.type = 'button'; tab.textContent = label; tab.dataset.for = key;
@@ -2741,24 +3323,82 @@ function cooldown(buttons, ms) {
 const stickers = createStickers({ camera, view, scene, bodyOf: id => joined ? (id === myId ? player : others.get(id)?.body) : null,
   ignore: () => [sky, player, ...[...others.values()].map(o => o.body)] }); // hindi ito tumatakip
 const customs = createCustomEmotes({ send: m => send(m), tap: (...a) => tap(...a), toast: t => toast(t), modMenu, draggable, stickers });
-// Mga pindutan para kay TaNga (test bot sa server)
-{
-  const pane = panes.debug;
-  const add = (parent, text, action) => {
-    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text });
-    parent.append(b); tap(b, action); return b;
-  };
-  const box = Object.assign(document.createElement('div'), { hidden: true });
-  box.style.cssText = 'display:none;margin:0;padding:0;border:0;background:none;position:static;grid-column:1 / -1;grid-template-columns:1fr 1fr;gap:6px';
+// ----- TaNga at Target bot (Tools tab): switch na may sariling panel, gaya ng Camera at AI Director -----
+const toolPanels = [];
+function toolButton(parent, text, action) {
+  const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text });
+  parent.append(b); tap(b, action); return b;
+}
+function toolPanel(id, title, key, fill) {
+  const panel = document.createElement('section'), head = document.createElement('p'), bar = document.createElement('span'), box = document.createElement('div');
+  panel.id = id; panel.className = 'toolPanel'; panel.hidden = true; head.className = 'head'; box.className = 'toolBox';
+  const toggle = debugSwitch(title, false);
+  toggle.classList.add('opens');
+  const show = on => { if (on) fill(box); panel.hidden = !on; setSwitch(toggle, on); };
+  tap(toggle, () => show(panel.hidden));
+  head.append(bar);
+  toolButton(head, '✕', () => show(false)).setAttribute('aria-label', `Isara ang ${title}`);
+  panel.append(head, box);
+  panes.tools.append(toggle); document.body.append(panel);
+  draggable(panel, title, key, bar);
+  toolPanels.push({ show });
+}
+toolPanel('tangaPanel', '🤖 TaNga', 'tangaPanelAt', box => {
   const cmd = (act, v) => () => send({ type: 'tanga', do: act, v });
-  add(pane, '🤖 TaNga (test bot)', () => {
-    box.hidden = !box.hidden; box.style.display = box.hidden ? 'none' : 'grid';
-    box.replaceChildren();
-    for (const [text, act, v] of [['➕ Sali / Alis', 'toggle'], ['📍 Lapit dito', 'come'], ['🚶 Sunod / Hinto', 'follow'], ['🎲 Kusang gala', 'wander'], ['📡 Test signal ko', 'signal'], ['🐢 Walang lag', 'ping', 0], ['🐢 Lag 300', 'ping', 300], ['🐢 Lag 1000', 'ping', 1000], ['⬆️ Talon', 'jump'], ['🦆 Yuko', 'crouch'],
-      ['🌿 Upo', 'rest', 1], ['😌 Higa', 'rest', 2], ['🧍 Tayo', 'rest', 0], ['👋 Hi', 'emote', 'hi'], ['👉 Turo', 'emote', 'point'], ['💃 Sayaw', 'emote', 'dance'], ['😂 LOL', 'emote', 'lol']]) add(box, text, cmd(act, v));
-    for (const [cid, name] of customs.names()) add(box, `🕺 ${name}`, cmd('emote', `c:${cid}`));
-  });
-  pane.append(box);
+  box.replaceChildren();
+  for (const [text, act, v] of [['➕ Sali / Alis', 'toggle'], ['📍 Lapit dito', 'come'], ['🔫 Kuha ng baril', 'gun'], ['💥 Barilin ako', 'shoot'], ['🚶 Sunod / Hinto', 'follow'], ['🎲 Kusang gala', 'wander'], ['📡 Test signal ko', 'signal'], ['🐢 Walang lag', 'ping', 0], ['🐢 Lag 300', 'ping', 300], ['🐢 Lag 1000', 'ping', 1000], ['⬆️ Talon', 'jump'], ['🦆 Yuko', 'crouch'],
+    ['🌿 Upo', 'rest', 1], ['😌 Higa', 'rest', 2], ['🧍 Tayo', 'rest', 0], ['👋 Hi', 'emote', 'hi'], ['👉 Turo', 'emote', 'point'], ['💃 Sayaw', 'emote', 'dance'], ['😂 LOL', 'emote', 'lol']]) toolButton(box, text, cmd(act, v));
+  for (const [cid, name] of customs.names()) toolButton(box, `🕺 ${name}`, cmd('emote', `c:${cid}`));
+});
+toolPanel('targetPanel', '🎯 Target bot', 'targetPanelAt', box => {
+  if (box.childElementCount) return;
+  toolButton(box, '🧍 Normal bot', () => bots.addTarget('normal', pos, player.rotation.y));
+  toolButton(box, '🚶 Patrolling bot', () => bots.addTarget('patrol'));
+  toolButton(box, '🗑️ Remove all bot', () => bots.clearTargets());
+});
+// Natumba: tumutumba palayo sa bala (pahiga o padapa). Walang pangalan at health bar habang patay.
+function deathPose(o) {
+  const down = !!o.t.down, tag = o.body.children.find(c => c.userData.playerName);
+  if (tag) tag.visible = showNames && !down;
+  if (o.hpBar) o.hpBar.visible = !down;
+  o.body.rotation.order = 'YXZ';
+  if (!down) {
+    if (o.downAt) { o.downAt = 0; o.body.rotation.x = 0; o.body.position.set(o.t.x, o.t.y, o.t.z); } // respawn
+    return;
+  }
+  o.downAt ||= performance.now();
+  const k = Math.min(1, (performance.now() - o.downAt) / 400), fall = k * k; // bumibilis habang bumabagsak
+  o.body.rotation.x = (o.t.front ? 1 : -1) * Math.PI / 2 * fall;
+  o.body.position.y = o.t.y + 0.3 * fall;
+}
+// Health bar sa ulo ng target bot (may hp ang player); iginuguhit lang ulit pag nagbago ang hp
+function updateHealthBars() {
+  for (const o of others.values()) {
+    const hp = o.t.hp;
+    if (hp === undefined) {
+      if (o.hpBar) { // natapos ang It's time: alisin ang bar at itayo
+        o.body.remove(o.hpBar); o.hpBar.material.map.dispose(); o.hpBar.material.dispose(); o.hpBar = null; o.hpShown = undefined;
+        deathPose(o);
+      }
+      continue;
+    }
+    deathPose(o);
+    if (o.hpBar) o.hpBar.position.y = o.pingTag ? 3.55 : 3.12;
+    if (hp === o.hpShown) continue;
+    o.hpShown = hp;
+    if (!o.hpBar) {
+      const map = new THREE.CanvasTexture(Object.assign(document.createElement('canvas'), { width: 128, height: 20 }));
+      map.colorSpace = THREE.SRGBColorSpace;
+      o.hpBar = new THREE.Sprite(new THREE.SpriteMaterial({ map, fog: false }));
+      o.hpBar.scale.set(1.4, 0.22, 1); o.hpBar.position.y = 3.12;
+      o.body.add(o.hpBar);
+    }
+    const map = o.hpBar.material.map, c = map.image.getContext('2d');
+    c.fillStyle = '#14213d'; c.fillRect(0, 0, 128, 20);
+    c.fillStyle = hp > 50 ? '#22c55e' : hp > 25 ? '#eab308' : '#ef4444';
+    c.fillRect(3, 3, 122 * Math.max(0, Math.min(100, hp)) / 100, 14);
+    map.needsUpdate = true;
+  }
 }
 // ----- Multiplayer -----
 const others = new Map();
@@ -2769,7 +3409,9 @@ friendsBtn.id = 'friendsBtn'; friendsBtn.type = 'button'; friendsBtn.textContent
 friendsBtn.setAttribute('aria-label', 'Friends');
 friendsList.id = 'friendsList'; friendsList.hidden = true;
 $('corner').prepend(friendsBtn);
-friendsBtn.after(specterQuick);
+const specterWrap = Object.assign(document.createElement('span'), { id: 'specterWrap' });
+specterWrap.append(specterQuick, specterHold);
+friendsBtn.after(specterWrap);
 document.body.append(friendsList);
 let watching = null, friendsKey = '';
 // "Show ping" sa menu: nasa friends list. "Show ping" sa mod menu: nasa taas ng pangalan.
@@ -2898,20 +3540,7 @@ function applyFarTex() {
   });
 }
 
-// ----- Low graphics: simpleng model ng tubig at picnic (ang detalyado ay sa Medium) -----
-const lowWaterMap = canvasTexture(32, 32, g => {
-  g.fillStyle = '#2aa9e0'; g.fillRect(0, 0, 32, 32);
-  g.fillStyle = '#8fd8f5';
-  for (const [x, y, w] of [[3, 5, 8], [19, 11, 7], [8, 20, 9], [22, 27, 6]]) g.fillRect(x, y, w, 1);
-});
-lowWaterMap.magFilter = THREE.NearestFilter;
-lowWaterMap.wrapS = lowWaterMap.wrapT = THREE.RepeatWrapping;
-lowWaterMap.repeat.set(3, 2.4);
-const lowWater = new THREE.Mesh(new THREE.PlaneGeometry(10, 8).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({ map: lowWaterMap, transparent: true, opacity: 0.78, depthWrite: false }));
-lowWater.position.copy(water.position);
-zones.pool.add(lowWater);
-const waterDay = new THREE.Color('#ffffff'), waterDark = new THREE.Color('#3d5590');
+// ----- Low graphics: simpleng model ng picnic (ang detalyado ay sa Medium) -----
 
 const picnicHD = new THREE.Group(), picnicLow = new THREE.Group(), basketLow = new THREE.Group();
 for (const o of [...picnicParts]) if (o !== basketModel && !o.isSprite) picnicHD.add(o); // ang usok ay naiiwan
@@ -2972,8 +3601,8 @@ function applyGraphics() {
   for (const m of lowRoof) m.visible = !med;
   houseHD.visible = doorHD.visible = medLights.visible = med;
   lowLights.visible = !med;
-  water.visible = picnicHD.visible = med;
-  lowWater.visible = picnicLow.visible = basketLow.visible = !med;
+  picnicHD.visible = med;
+  picnicLow.visible = basketLow.visible = !med;
   for (const o of basketHD) o.visible = med;
   sky.material.uniforms.med.value = med ? 1 : 0;
   sunBody.meshes[0].material.map = med ? sunRaysHD : sunRays;
@@ -3186,7 +3815,7 @@ let useLocal = OFFLINE, failures = 0, lastHeard = performance.now();
 const serverSocket = () => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
 const makeSocket = () => useLocal ? localSocket() : serverSocket();
 function clearOthers() {
-  for (const [id, o] of others) if (id > 0) { scene.remove(o.body); others.delete(id); }
+  for (const [id, o] of others) if (id > 0 || id === -1000) { scene.remove(o.body); others.delete(id); }
 }
 function connect() {
   ws = makeSocket();
@@ -3224,6 +3853,9 @@ function connect() {
     if (m.type === 'denied') return denied(m.name);
     if (m.type === 'event') return toast(m.text);
     if (m.type === 'emote') return joined && playEmote(m.id, m.emote);
+    if (m.type === 'war') { war = m.on; setSwitch(warBtn, war); if (!war) setMyHealth({}); return; }
+    if (m.type === 'shot') return joined && foeShot(m);
+    if (m.type === 'hit') return botHit(m.name, m.head, m.dx, m.dz);
     if (m.type === 'video') return setVideo(m);
     if (m.type === 'title') return showSong(m.title);
     if (m.type === 'sky') return setSky(m.at, m.frozen);
@@ -3262,6 +3894,7 @@ function connect() {
           if (myTag) player.remove(myTag);
           player.add(myTag = playerTag(myName, myColor));
         }
+        setMyHealth(p);
         continue; }
       seen.add(p.id);
       // The newer player starts the voice connection, so only one side calls
@@ -3269,7 +3902,7 @@ function connect() {
       if (others.has(p.id)) others.get(p.id).t = p; else addOther(p);
     }
     for (const id of peers.keys()) if (!seen.has(id)) dropPeer(id);
-    for (const [id, o] of others) if (id > 0 && !seen.has(id)) { scene.remove(o.body); others.delete(id); }
+    for (const [id, o] of others) if ((id > 0 || id === -1000) && !seen.has(id)) { scene.remove(o.body); others.delete(id); }
     updatePingTags();
   };
   ws.onclose = async () => {
@@ -3383,6 +4016,7 @@ function enter(name) {
 }
 function backToLobby() {
   setCamLock(false);
+  setMyHealth({}); // balik lobby: alisin ang health bar at countdown
   plankOn = false; seat = null; buildBar.hidden = removeBtn.hidden = true; ghost.visible = false; pickPlank(null); act.hidden = true; hotbar.hidden = true; dropBtn.hidden = true;
   joined = false; haveCable = cableOn = false; myName = ''; pending = ''; myColor = ''; myTag = null;
   player.remove(...player.children.filter(c => c.isSprite));
@@ -3560,7 +4194,7 @@ function openPanel(which) {
 // Phones send no "click" for a second finger while the joystick is held, so react to the touch itself
 function tap(button, action) {
   // Sa loob ng scrollable na menu: pag-angat ng daliri, para hindi mapindot habang nag-i-scroll
-  const inMenu = () => button.closest('#modMenu, #camMenu, #director, #customMenu');
+  const inMenu = () => button.closest('#modMenu, #camMenu, #director, #customMenu, .toolPanel');
   let held = null;
   button.addEventListener('pointerdown', e => {
     e.preventDefault();
@@ -3612,7 +4246,9 @@ function playEmote(id, emote) {
   const body = mine ? player : o.body, a = mine ? myAnim : o.anim;
   if (emote === 'sticker') return;
   customs.stop(id);
-  if (emote.startsWith('c:')) { // walang galaw ng katawan, animation lang sa taas
+  a.stow = 0;
+  if (emote.startsWith('c:')) {
+    a.stow = customs.length(Number(emote.slice(2))) / 1000; // para masukbit din ang baril // walang galaw ng katawan, animation lang sa taas
     if (a.bubble) { body.remove(a.bubble); a.bubble = null; }
     a.emoteT = 0;
     return customs.play(id, Number(emote.slice(2)));
@@ -3941,7 +4577,7 @@ let baseFov, bulbAt = 0;
 const goalSpot = new THREE.Vector3();
 function update(dt) {
   const input = readInput(dt);
-  if (camLock?.specter) flySpecter(input, dt);
+  if (flying()) flySpecter(input, dt);
   else if (camLock) { yaw = camLock.yaw; pitch = camLock.pitch; } // para tugma ang direksyon ng lakad sa nakikita
   director.control(input, dt); // AI Director: script ang may hawak ng joystick
   if (!joined) input.x = input.z = 0;
@@ -3975,7 +4611,7 @@ function update(dt) {
   leafSolid[1] = door.rotation.y < 0 ? -4.2 : -5.8;
 
   const ox = pos.x, oy = pos.y, oz = pos.z;
-  const down = !resting && !camLock?.specter && (duckHeld || padDuck || !!keys.KeyC);
+  const down = !resting && !flying() && (duckHeld || padDuck || !!keys.KeyC);
   if (!ground && !seat && joined && !myAnim.sit && !resting && (down || duckTap)) airTuck = true;
   if (ground || seat || !joined) airTuck = false; // tuloy ang yuko hanggang lumapag
   // myFast ay galing sa nakaraang frame: tumatakbo ba bago pinindot
@@ -4000,6 +4636,7 @@ function update(dt) {
     mx = Math.sin(slideDir) * v * dt; mz = Math.cos(slideDir) * v * dt;
     player.rotation.y = slideDir;
   }
+  if (myDown) { mx = mz = 0; slideT = 0; }
   if (slideT > -1) slideT -= dt;
   pos.x += mx; pos.z += mz;
   if (Math.abs(pos.x) < SCREEN.w / 2 + 0.7 && Math.abs(pos.z - SCREEN.z + 0.25) < 0.65)
@@ -4016,7 +4653,7 @@ function update(dt) {
 
   coyote = ground ? 0.1 : coyote - dt;
   buffer = jumpPressed ? 0.12 : buffer - dt;
-  if (buffer > 0 && coyote > 0 && joined) { vy = 10; buffer = coyote = 0; beep(330, 494); }
+  if (buffer > 0 && coyote > 0 && joined && !myDown) { vy = 10; buffer = coyote = 0; beep(330, 494); }
   vy -= 25 * dt;
   pos.y += vy * dt;
   ground = null;
@@ -4062,7 +4699,7 @@ function update(dt) {
     vy = 0; ground = null; airTuck = true;
     if (m === 1 || seat) vault = null;
   }
-  const moving = input.x || input.z;
+  const moving = !myDown && (input.x || input.z);
   myFast = !!(running && moving && !seat && !crouching);
   if (moving && !sliding && !vault) turn(player, Math.atan2(mx, mz), dt);
   animate(player, myAnim, dt, moving && !sliding, !ground && !seat && !myAnim.sit, crouching && !sliding && !!ground);
@@ -4073,6 +4710,7 @@ function update(dt) {
   holdPlank(player, myAnim, joined && plankOn);
   if (!joined) dropBubble(player);
   stackBubble(player, myAnim, false);
+  myDeathPose();
   updateDust(dt);
   const todo = joined && !seat ? target() : null;
   act.hidden = !joined || !todo || bench.active;
@@ -4083,12 +4721,13 @@ function update(dt) {
     const far = Math.hypot(goal.x - o.body.position.x, goal.z - o.body.position.z) > 0.15;
     o.body.position.lerp(goal, ease(12, dt));
     turn(o.body, o.t.r, dt);
-    animate(o.body, o.anim, dt, far, !o.t.s && o.t.y > 0.05 && !o.anim.sit, o.t.c && !o.t.s && !o.t.sl);
+    animate(o.body, o.anim, dt, far, !o.t.s && o.t.y > 0.05 && !(o.t.bot && o.t.hp !== undefined) && !o.anim.sit, o.t.c && !o.t.s && !o.t.sl);
     slidePose(o.body, o.anim, dt, o.t.sl && !o.t.s);
     tuckPose(o.body, o.anim, dt, o.t.tk && !o.t.s);
     sitPose(o.body, o.anim, dt, o.t.s);
     restPose(o.body, o.anim, dt, o.t.rs || 0);
     holdPlank(o.body, o.anim, !!o.t.pl);
+    botGun(o);
     stackBubble(o.body, o.anim, !!o.pingTag);
   }
   sent += dt;
@@ -4101,7 +4740,9 @@ function update(dt) {
   const zoomed = inside ? 0 : dist;
   const eye = 0.35 * myAnim.duck + 0.55 * myAnim.slide + 0.5 * Math.min(1, myAnim.rest) + 0.3 * Math.max(0, myAnim.rest - 1); // camera goes down too
   baseFov ??= camera.fov;
-  const fov = baseFov + 9 * myAnim.slide; // lumalapad ang tanaw para ramdam ang bilis
+  const toward = (v, on, secs) => THREE.MathUtils.clamp(v + (on ? dt : -dt) / secs, 0, 1);
+  scopeT = camLock ? 0 : toward(scopeT, scoped, 0.13);
+  const fov = THREE.MathUtils.lerp(baseFov + 9 * myAnim.slide, 22, THREE.MathUtils.smoothstep(scopeT, 0, 1)); // lumalapad pag slide, kumikipot pag scope
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
   player.visible = zoomed > 0 || !!camLock;
   if (camLock) {
@@ -4129,6 +4770,25 @@ function update(dt) {
   bench.aimCamera(dt);
   if (camLock?.specter) aimCamLock(); // laging sa specter ang huling salita
   if (bench.zoom > 0.3) player.visible = false;
+  // Over-the-shoulder at scope: maayos na lipat mula sa kasalukuyang tanaw
+  const aiming = shoulder && zoomed > 0 && gunOn && !gunBusy() && !camLock && !friend;
+  shoulderT = zoomed && !camLock ? toward(shoulderT, aiming, 0.18) : 0;
+  const blend = (x, y, z, t) => { // ilipat ang camera papunta sa puwesto, nakatingin sa tinututukan
+    const k = THREE.MathUtils.smoothstep(t, 0, 1), from = camera.quaternion.clone();
+    camera.position.lerp(goalSpot.set(x, y, z), k);
+    camera.lookAt(camera.position.x - fx, camera.position.y - fy, camera.position.z - fz);
+    camera.quaternion.slerpQuaternions(from, camera.quaternion.clone(), k);
+  };
+  if (!seat && (aiming || (scoped && !camLock))) player.rotation.y = yaw + Math.PI;
+  // kaliwa at likod ng balikat, kaya nasa kanang gilid ang character at kita ang crossbow malapit sa gitna
+  if (shoulderT > 0) blend(pos.x - Math.cos(yaw) * 0.8 + fx * 3.2, pos.y + 1.9 - eye + fy * 3.2, pos.z + Math.sin(yaw) * 0.8 + fz * 3.2, shoulderT);
+  if (scopeT > 0) {
+    blend(pos.x, pos.y + (seat ? 1.7 : 1.95 - eye), pos.z, scopeT);
+    if (scopeT >= 0.5) player.visible = false;
+  }
+  if (!haveGun) shoulder = false;
+  updateGun(dt);
+  updateKnife(dt);
   for (const o of others.values()) o.body.visible = !(bench.zoom > 0.3 && Math.hypot(o.body.position.x - BENCH.x, o.body.position.z - BENCH.z) < 4);
   updateScreen();
   updateBasket();
@@ -4153,8 +4813,6 @@ function update(dt) {
   updateScenery(performance.now() / 1000);
   if (!zoneOff.has('pool')) {
     waterTime.value = performance.now() / 1000; waterNight.value = dayMix;
-    lowWaterMap.offset.set(waterTime.value * 0.03 % 1, waterTime.value * 0.02 % 1);
-    lowWater.material.color.lerpColors(waterDay, waterDark, dayMix);
   }
   sky.position.copy(camera.position);
   for (const c of clouds) c.position.x = c.position.x > 120 ? -120 : c.position.x + dt * 0.8;
@@ -4163,7 +4821,8 @@ function update(dt) {
   modBtn.hidden = !joined || myName.toLowerCase() !== 'marvin';
   specterQuick.hidden = !joined;
   if (!joined && camLock?.specter) setCamLock(false);
-  if (modBtn.hidden) { modMenu.hidden = true; document.getElementById('customMenu').hidden = true; if (camOpen) setCamOpen(false); }
+  if (modBtn.hidden) { modMenu.hidden = true; document.getElementById('customMenu').hidden = true; if (camOpen) setCamOpen(false); for (const p of toolPanels) p.show(false); }
+  updateHealthBars();
   const hudNow = joined ? `${myName}  👥 ${others.size + 1}` : 'Ilagay ang pangalan';
   if (hudText.textContent !== hudNow) hudText.textContent = hudNow;
 }
@@ -4224,7 +4883,7 @@ const director = createDirector({
 // Freeze: camera lang ang gumagalaw; walang physics, animation, o galaw ng ibang player
 function frozenFrame(dt) {
   const input = readInput(dt);
-  if (camLock.specter) flySpecter(input, dt);
+  if (flying()) flySpecter(input, dt);
   else { yaw = camLock.yaw; pitch = camLock.pitch; aimCamLock(); }
   jumpPressed = restartPressed = duckTap = false;
   camera.updateMatrixWorld();
@@ -4329,3 +4988,65 @@ renderer.setAnimationLoop(now => {
   renderer.render(scene, camera);
   stickers.update();
 });
+
+// ----- Layout: ilipat ang mga button, naka-save sa device -----
+{
+  const movable = ['stick', 'jump', 'duck', 'sprint', 'hotbar', 'bar', 'corner', 'gunScope', 'gunFire', 'gunShoulder', 'gunReload', 'gunScopeFire', 'knifeStab'].map($).filter(Boolean);
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('layout')) || {}; } catch {}
+  const offsets = new Map(); // id -> [dx, dy] px na talagang nakalapat
+  function place(el, dx, dy) {
+    const [ox, oy] = offsets.get(el.id) || [0, 0], r = el.getBoundingClientRect();
+    if (r.width) { // huwag palabasin sa screen
+      const left = r.left - ox, top = r.top - oy;
+      dx = THREE.MathUtils.clamp(dx, -left, Math.max(-left, innerWidth - left - r.width));
+      dy = THREE.MathUtils.clamp(dy, -top, Math.max(-top, innerHeight - top - r.height));
+    }
+    offsets.set(el.id, [dx, dy]);
+    el.style.transform = dx || dy ? `translate(${dx}px, ${dy}px)` : '';
+  }
+  const apply = () => movable.forEach(el => place(el, (saved[el.id]?.[0] || 0) * innerWidth, (saved[el.id]?.[1] || 0) * innerHeight));
+  const panel = Object.assign(document.createElement('div'), { id: 'layoutBar', hidden: true });
+  panel.innerHTML = '<span>Hilahin ang mga button</span><button type="button" id="layoutReset">↺ Reset</button><button type="button" id="layoutDone">✔ Tapos</button>';
+  document.body.append(panel);
+  const open = document.createElement('button');
+  open.type = 'button'; open.id = 'layoutBtn'; open.textContent = '🕹️ Layout';
+  $('howto').before(open);
+  let editing = false, drag = null;
+  function setEditing(on) {
+    editing = on; drag = null; panel.hidden = !on;
+    document.body.classList.toggle('editLayout', on);
+    if (on) { openPanel(null); endStick(); }
+    apply();
+  }
+  tap(open, () => setEditing(true));
+  tap($('layoutDone'), () => setEditing(false));
+  tap($('layoutReset'), () => { saved = {}; try { localStorage.removeItem('layout'); } catch {} apply(); });
+  // habang nag-e-edit, hindi gumagana ang mga button: hinihila lang
+  const target = e => editing && movable.find(el => el.contains(e.target));
+  addEventListener('pointerdown', e => {
+    const el = target(e);
+    if (!el) return;
+    e.preventDefault(); e.stopPropagation();
+    const [x, y] = offsets.get(el.id) || [0, 0];
+    drag = { el, id: e.pointerId, x: e.clientX - x, y: e.clientY - y };
+  }, true);
+  addEventListener('pointermove', e => {
+    if (drag?.id !== e.pointerId) return;
+    e.stopPropagation();
+    place(drag.el, e.clientX - drag.x, e.clientY - drag.y);
+  }, true);
+  for (const type of ['pointerup', 'pointercancel']) addEventListener(type, e => {
+    if (drag?.id !== e.pointerId) return;
+    e.stopPropagation();
+    const [x, y] = offsets.get(drag.el.id);
+    saved[drag.el.id] = [x / innerWidth, y / innerHeight];
+    try { localStorage.setItem('layout', JSON.stringify(saved)); } catch {}
+    drag = null;
+  }, true);
+  addEventListener('click', e => { if (target(e)) { e.preventDefault(); e.stopPropagation(); } }, true);
+  addEventListener('resize', apply);
+  // ilapat ulit paglitaw ng isang button (may sukat na ito para hindi lumampas sa screen)
+  const watch = new ResizeObserver(apply);
+  movable.forEach(el => watch.observe(el));
+}

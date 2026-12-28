@@ -15,10 +15,10 @@ Pumasok bilang **Marvin** > 🛠️ > 🎬 AI Director. Ang lahat ng utos ay nas
 Para sa AI na kumokontrol ng browser: `AI.help()`, `await AI.run('walk tv; emote dance')`, `AI.state()`, `AI.stop()`.
 
 ## Versioning (laging sundin)
-Kasalukuyang bersyon: **v162**
+Kasalukuyang bersyon: **v191**
 
 Sa **bawat pagbabago** sa project, gaano man kaliit, bago ibigay ang files:
 1. Dagdagan ng 1 ang bersyon (v87 → v88 → v89 ...). Tuloy-tuloy lang, walang inuulit o nilalaktawan.
-2. Palitan ang `<small id="version">` sa `public/index.html` (makikita sa ☰ menu).
-3. Palitan ang "Kasalukuyang bersyon" sa itaas.
+2. Gawin ito gamit ang `node bump.cjs`: sabay nitong pinapalitan ang title, login screen, ☰ menu, README, at cache sa `sw.js`.
+3. Huwag mag-edit ng numero nang isa-isa para hindi magkaiba-iba.
 4. Pangalanan ang zip na `blocky-world-vNN.zip` (parehong numero).
