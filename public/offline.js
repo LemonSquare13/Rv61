@@ -113,7 +113,7 @@ function hitMessage(m, id, ws) {
     if (shooter.down || Date.now() - (ws.lastShot || 0) < 150) return;
     ws.lastShot = Date.now();
     const clamp = v => Math.max(-1, Math.min(1, Number(v) || 0));
-    return damage(m.id === TANGA_ID ? body : target, m.head === true, clamp(m.dx), clamp(m.dz));
+    return damage(m.id === TANGA_ID ? body : target, m.head === true, clamp(m.dx), clamp(m.dz), shooter);
   }
   const pal = [...pals.values()].find(q => q.id === m.id);
   if (!pal) return;
@@ -164,8 +164,9 @@ function setWar(on) {
   syncTanga();
   sendPlayers(warMessage());
 }
-function damage(q, head, dx, dz) {
+function damage(q, head, dx, dz, by) {
   if (!war || q.down) return;
+  if (by) for (const c of wss.clients) if (c.readyState === 1 && c.id === q.id) c.send(JSON.stringify({ type: 'hurt', x: by.x || 0, z: by.z || 0 }));
   q.hp = Math.max(0, q.hp - (head ? 50 : 25));
   if (q.hp) return syncTanga();
   Object.assign(q, { down: true, backAt: Date.now() + RESPAWN, front: dx * Math.sin(q.r || 0) + dz * Math.cos(q.r || 0) > 0 });
@@ -192,7 +193,7 @@ function tangaShoot(boss, say) {
   const dx = (me.x || 0) - body.x, dz = (me.z || 0) - body.z, d = Math.hypot(dx, dz) || 1;
   body.r = Math.atan2(dx, dz); body.rs = 0; tangaGoal = null; tangaWait = Date.now() + 1500;
   sendPlayers(JSON.stringify({ type: 'shot', from: { x: body.x, y: body.y, z: body.z }, to: { x: me.x || 0, y: me.y || 0, z: me.z || 0 } }));
-  damage(me, false, dx / d, dz / d);
+  damage(me, false, dx / d, dz / d, body);
 }
 // Test bot na si TaNga: nasa server kaya kita ng lahat; si Marvin ang kumokontrol sa Mod Menu
 const TANGA_ID = -1000;
@@ -524,7 +525,12 @@ wss.on('connection', (ws, req) => {
       for (const c of wss.clients) if (c.readyState === 1 && players.has(c.id)) c.send(out);
     }
     if (p && m?.type === 'move' && [m.x, m.y, m.z, m.r].every(Number.isFinite))
-      Object.assign(p, { x: m.x, y: m.y, z: m.z, r: m.r, s: m.s === true, c: m.c === true, pr: m.pr === true, f: m.f === true, sl: m.sl === true, tk: m.tk === true, rs: [1, 2, 3].includes(m.rs) ? m.rs : 0, ut: m.ut === true, pl: m.pl === true });
+      Object.assign(p, { x: m.x, y: m.y, z: m.z, r: m.r, s: m.s === true, c: m.c === true, pr: m.pr === true, f: m.f === true, sl: m.sl === true, tk: m.tk === true, rs: [1, 2, 3].includes(m.rs) ? m.rs : 0, ut: m.ut === true, pl: m.pl === true, gun: [1, 2].includes(m.gun) ? m.gun : 0 });
+    if (p && m?.type === 'shot' && !p.down && ['x', 'y', 'z'].every(k => Number.isFinite(m.to?.[k])) && Date.now() - (ws.lastTracer || 0) >= 150) {
+      ws.lastTracer = Date.now();
+      const out = JSON.stringify({ type: 'shot', exact: true, from: { x: p.x || 0, y: p.y || 0, z: p.z || 0 }, to: { x: m.to.x, y: m.to.y, z: m.to.z } });
+      for (const c of wss.clients) if (c.readyState === 1 && c.id !== id && players.has(c.id)) c.send(out);
+    }
   });
   ws.alive = true;
   ws.on('pong', () => ws.alive = true);

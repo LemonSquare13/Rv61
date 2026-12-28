@@ -1975,17 +1975,35 @@ function shoot() {
   } else if (hit && !victim) { // butas sa pader o gamit lang, hindi sa tao
     const m = holes[holeNext++ % holes.length]; m.position.copy(hit.point); m.visible = true; m.userData.left = 6;
   }
+  if (war || victim) send({ type: 'shot', to: { x: aimAt.x, y: aimAt.y, z: aimAt.z } }); // makita ng iba ang bala
   beep(140, 90);
 }
 const botHit = (name, head, dx, dz) => bots.hit(name, head, dx, dz);
 // Putok ni TaNga: guhit ng bala mula sa kanya papunta sa target
 const foeTracer = box(0.04, 0.04, 1, '#ff5722', 0, 0, 0); foeTracer.material = new THREE.MeshBasicMaterial({ color: '#ff5722' }); foeTracer.visible = false;
 let foeTimer = 0;
-function foeShot({ from, to }) {
-  const a = new THREE.Vector3(from.x, from.y + 1.4, from.z), b = new THREE.Vector3(to.x, to.y + 1.3, to.z);
+function foeShot({ from, to, exact }) { // exact: eksaktong tinamaan ang "to" (putok ng player)
+  const a = new THREE.Vector3(from.x, from.y + 1.4, from.z), b = new THREE.Vector3(to.x, to.y + (exact ? 0 : 1.3), to.z);
   foeTracer.position.lerpVectors(a, b, 0.5); foeTracer.scale.z = a.distanceTo(b); foeTracer.lookAt(b); foeTracer.visible = true;
-  clearTimeout(foeTimer); foeTimer = setTimeout(() => foeTracer.visible = false, 150);
+  clearTimeout(foeTimer); foeTimer = setTimeout(() => foeTracer.visible = false, 350);
   beep(140, 90);
+}
+// Pulang arrow na nakaturo kung saan galing ang tumama sa iyo
+const hurtArrow = Object.assign(document.createElement('div'), { hidden: true });
+hurtArrow.style.cssText = 'position:fixed;left:50%;top:50%;width:0;height:0;z-index:6;pointer-events:none';
+hurtArrow.innerHTML = '<i style="position:absolute;left:-22px;top:-120px;border:22px solid transparent;border-top:0;border-bottom:34px solid #ef4444;filter:drop-shadow(0 0 6px #000)"></i>';
+document.body.append(hurtArrow);
+let hurtUntil = 0, hurtFrom = null;
+function showHurt(from) {
+  const running = !hurtArrow.hidden;
+  hurtFrom = from; hurtUntil = performance.now() + 2000; hurtArrow.hidden = false;
+  if (!running) turnHurt();
+}
+function turnHurt() { // sumusunod habang umiikot ka
+  if (performance.now() > hurtUntil) return void (hurtArrow.hidden = true);
+  const f = camera.getWorldDirection(new THREE.Vector3()), x = hurtFrom.x - pos.x, z = hurtFrom.z - pos.z;
+  hurtArrow.style.transform = `rotate(${Math.atan2(z * f.x - x * f.z, x * f.x + z * f.z)}rad)`;
+  requestAnimationFrame(turnHurt);
 }
 // Sariling health bar habang It's time
 const hpHud = Object.assign(document.createElement('div'), { hidden: true });
@@ -2020,6 +2038,7 @@ function paintRespawn() {
 }
 // Baril na hawak ni TaNga: nasa harap ng dibdib at kapit ng dalawang kamay; nawawala pag natumba o nag-e-emote
 function botGun(o) {
+  if (o.gun && !o.t.gun) o.gun.visible = false;
   if (o.t.gun && !o.gun) {
     // Object3D (hindi Group) ang lalagyan: ang mga Group sa katawan ay binibilang na braso at binti
     o.gun = new THREE.Object3D(); o.body.add(o.gun); gunModel(o.gun);
@@ -2027,8 +2046,10 @@ function botGun(o) {
     o.gun.traverse(m => { if (m.isMesh) m.material.emissive.copy(m.material.color).multiplyScalar(0.35); });
   }
   if (!o.gun) return;
-  const hold = !!o.t.gun && !o.t.down && !(o.anim.emoteT > 0) && o.anim.rest < 0.001 && !o.t.s;
-  o.gun.visible = hold;
+  const hold = !!o.t.gun && o.t.gun !== 2 && !o.t.down && !(o.anim.emoteT > 0) && o.anim.rest < 0.001 && !o.t.s;
+  o.gun.visible = !!o.t.gun && !o.t.down;
+  if (hold) { o.gun.position.set(0.06, 1.35, 0.42); o.gun.rotation.set(0, Math.PI, 0); }
+  else { o.gun.position.copy(BACK_AT); o.gun.position.y += 1.25; o.gun.quaternion.copy(BACK_TURN); } // nakasukbit sa likod
   const arms = o.body.children.filter(c => c.isGroup).slice(2, 4);
   if (!hold) { // ibalik sa dati ang mga braso
     if (o.armsPosed) for (const arm of arms) { arm.rotation.y = 0; arm.scale.y = 1; }
@@ -3855,6 +3876,7 @@ function connect() {
     if (m.type === 'emote') return joined && playEmote(m.id, m.emote);
     if (m.type === 'war') { war = m.on; setSwitch(warBtn, war); if (!war) setMyHealth({}); return; }
     if (m.type === 'shot') return joined && foeShot(m);
+    if (m.type === 'hurt') return joined && showHurt(m);
     if (m.type === 'hit') return botHit(m.name, m.head, m.dx, m.dz);
     if (m.type === 'video') return setVideo(m);
     if (m.type === 'title') return showSong(m.title);
@@ -4733,7 +4755,7 @@ function update(dt) {
   sent += dt;
   if (sent > 0.06 && ws?.readyState === 1) {
     sent = 0;
-    ws.send(JSON.stringify({ type: 'move', x: pos.x, y: pos.y, z: pos.z, r: player.rotation.y, s: !!seat, c: crouching, pr: myParrot, f: myFast, sl: slideT > 0, tk: airTuck, rs: restGoal, ut: cableOn, pl: plankOn }));
+    ws.send(JSON.stringify({ type: 'move', x: pos.x, y: pos.y, z: pos.z, r: player.rotation.y, s: !!seat, c: crouching, pr: myParrot, f: myFast, sl: slideT > 0, tk: airTuck, rs: restGoal, ut: cableOn, pl: plankOn, gun: haveGun ? (gunOn ? 1 : 2) : 0 }));
   }
 
   const fx = Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = Math.cos(yaw) * Math.cos(pitch);
