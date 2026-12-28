@@ -4304,7 +4304,43 @@ function tvSource(key, start) {
   if (relayToken && id) return `/relay-player?t=${relayToken}&v=${id}&start=${start || 0}&paused=${videoPaused ? 1 : 0}&k=youtube`;
   return `${key}?autoplay=1&playsinline=1&enablejsapi=1&fs=0${key.includes('youtube') ? `&origin=${encodeURIComponent(location.origin)}` : ''}${v.start && key.includes('youtube') ? `&start=${v.start}` : ''}`;
 }
+// Auto-sync at error ng TV
+const DRIFT = 3, STUCK = 7000; // segundong layo bago humabol; ms na hindi gumagalaw bago magsabi
+let syncAt = 0, syncFrom = 0, movedAt = 0, lastSeen = -1, fixedAt = 0, tvError = 0;
+const expectedTime = () => syncAt + (performance.now() - syncFrom) / 1000; // oras ayon sa server
+function resetWatch() { movedAt = performance.now(); lastSeen = -1; tvError = 0; }
+const tvNote = document.createElement('div');
+tvNote.hidden = true;
+tvNote.style.cssText = 'position:fixed;left:50%;top:150px;transform:translateX(-50%);z-index:6;width:min(300px,80vw);padding:10px 14px;border-radius:12px;background:#14213dee;color:#fff;font:700 14px Fredoka,sans-serif;text-align:center';
+const tvNoteText = document.createElement('div');
+const tvRetry = Object.assign(document.createElement('button'), { type: 'button', textContent: '🔄 Subukan ulit' });
+tvRetry.style.cssText = 'margin-top:8px;padding:8px 16px;border:0;border-radius:8px;background:#ffc93c;color:#14213d;font:inherit';
+tvNote.append(tvNoteText, tvRetry); document.body.append(tvNote);
+tvRetry.addEventListener('click', () => {
+  tvRetry.blur(); resetWatch(); tvNote.hidden = true;
+  if (!videoKey) return;
+  const at = videoLive ? 0 : Math.floor(expectedTime());
+  videoAt = at; pendingSeek = videoKey.includes('streamable') ? at : 0;
+  tv.src = tvSource(videoKey, at);
+});
+const TV_ERRORS = { 2: 'Mali ang video link.', 5: 'Hindi ma-play ng browser ang video.', 100: 'Wala na o private ang video.', 101: 'Bawal i-play ang video na ito sa labas ng YouTube.', 150: 'Bawal i-play ang video na ito sa labas ng YouTube.', 153: 'Hindi tinanggap ng YouTube ang player.' };
+function watchSync() {
+  const now = performance.now();
+  if (!joined || !videoKey || videoPaused) { movedAt = now; tvNote.hidden = true; return; }
+  if (videoAt !== lastSeen) { lastSeen = videoAt; movedAt = now; }
+  const want = expectedTime(), ended = !videoLive && videoLength && want > videoLength - DRIFT;
+  const stuck = !ended && now - movedAt > STUCK;
+  const text = tvError ? `📺 ${TV_ERRORS[tvError] || `May error ang video (${tvError}).`}` : stuck ? '📺 Ayaw umandar ng video. Subukan ulit, o pindutin ang video sa TV.' : '';
+  tvNote.hidden = !text;
+  if (tvNoteText.textContent !== text) tvNoteText.textContent = text;
+  // Humabol sa oras ng server: hindi sa live, at may pagitan para hindi paulit-ulit na nagbu-buffer
+  if (text || videoLive || ended || scrubbing || pendingSeek || !videoLength || now - movedAt > 1500 || now - fixedAt < 10000) return;
+  if (Math.abs(videoAt - want) <= DRIFT) return;
+  fixedAt = now; tvCommand('seekTo', 'setCurrentTime', want);
+}
 function setVideo(v) {
+  if (Number.isFinite(v.start)) { syncAt = v.start; syncFrom = performance.now(); fixedAt = syncFrom; }
+  if (v.src !== videoKey || v.seek !== videoSeek || v.playing) resetWatch();
   const held = !v.off && !v.playing && v.src === videoKey; // naka-pause ang naka-load na video
   videoOn = !v.off && (v.playing || held);
   const key = videoOn ? v.src : '', jumped = v.seek !== videoSeek, resumed = videoPaused && v.playing;
@@ -4368,6 +4404,7 @@ addEventListener('message', e => {
   if (!videoKey || e.source !== tv.contentWindow) return;
   let d = e.data;
   try { if (typeof d === 'string') d = JSON.parse(d); } catch { return; }
+  if (d?.event === 'onError') tvError = Number(d.info) || -1;
   const at = d?.event === 'timeupdate' ? d.value?.seconds : d?.info?.currentTime;
   const length = d?.event === 'timeupdate' ? d.value?.duration : d?.info?.duration;
   if (length > 0) videoLength = length;
@@ -4377,6 +4414,7 @@ addEventListener('message', e => {
   }
 });
 function updateControl() {
+  watchSync();
   if (!menuOpen) controlOpen = false; // sa tapat lang ng TV may control
   np.hidden = !joined || !(videoKey || controlOpen);
   np.classList.toggle('paused', !videoOn || videoPaused);
@@ -4391,6 +4429,7 @@ function updateControl() {
     const message = videoKey.includes('youtube') ? { event: 'listening' }
       : { context: 'player.js', version: '0.0.11', method: 'addEventListener', value: 'timeupdate' };
     tv.contentWindow?.postMessage(JSON.stringify(message), '*');
+    if (videoKey.includes('youtube')) tvCommand('addEventListener', '', 'onError');
   }
   if (ctrl.hidden) return;
   const playing = videoOn && !videoPaused;
