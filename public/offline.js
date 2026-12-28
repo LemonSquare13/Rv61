@@ -111,6 +111,10 @@ let doorForce = null;
 let obby = false; // bukas ba ang obby blocks
 const OBBY_SWITCH = { x: 12, z: 9 };
 const obbyMessage = () => JSON.stringify({ type: 'obby', on: obby });
+// Debug ni Marvin: mga parte ng mundo na naka-OFF (pareho sa lahat)
+const ZONES = ['tree', 'picnic', 'pool', 'house', 'lamp', 'path'];
+const zonesOff = new Set();
+const zonesMessage = () => JSON.stringify({ type: 'zones', off: [...zonesOff] });
 const DOOR = { x: 17, z: -5 };
 const doorMessage = () => JSON.stringify({ type: 'door', force: doorForce });
 // Mga plank block (1x1x1) na nilagay ng players
@@ -220,6 +224,7 @@ wss.on('connection', ws => {
       ws.send(videoMessage());
       ws.send(doorMessage());
       ws.send(obbyMessage());
+      ws.send(zonesMessage());
       ws.send(basketMessage());
       ws.send(JSON.stringify({ type: 'planks', list: [...planks.values()] }));
       ws.send(skyMessage());
@@ -299,6 +304,10 @@ wss.on('connection', ws => {
       return sendPlayers(JSON.stringify(out));
     }
     if (p && m?.type === 'friend' && p.name.toLowerCase() === 'marvin') return friendMessage(id, m);
+    if (p && m?.type === 'zone' && ZONES.includes(m.key) && typeof m.on === 'boolean' && p.name.toLowerCase() === 'marvin') {
+      if (m.on) zonesOff.delete(m.key); else zonesOff.add(m.key);
+      return sendPlayers(zonesMessage());
+    }
     if (p && m?.type === 'obby' && typeof m.on === 'boolean') {
       if (m.on === obby || Date.now() - (ws.lastObby || 0) < 1000 || distance(p, OBBY_SWITCH) > 4) return;
       ws.lastObby = Date.now(); obby = m.on;

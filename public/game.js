@@ -115,6 +115,10 @@ blocks[0].mesh.castShadow = false;
 for (const [w, h, y, color] of [[76, 4, -3, '#8a5c39'], [66, 4, -7, '#8d8f96'], [50, 5, -11.5, '#777a82'], [28, 6, -17, '#64676f']])
   box(w, h, w, color, 0, y, 0).castShadow = false;
 
+// Debug on/off: bawat isa may sariling grupo at mga harang (solids)
+const zones = { tree: new THREE.Group(), picnic: new THREE.Group(), pool: new THREE.Group(), house: new THREE.Group(), lamp: new THREE.Group(), path: new THREE.Group() };
+scene.add(...Object.values(zones));
+const zoneSolids = { tree: [], picnic: [], pool: [], house: [], lamp: [], path: [] }, zoneOff = new Set(), offSolids = new Set();
 // Flat decorations (no collision, so walking is unchanged)
 const flat = (w, d, color, x, z, y = 0.02) => { box(w, 0.04, d, color, x, y, z).castShadow = false; };
 // ----- Daanang bato (cobblestone) at sahig na tabla -----
@@ -146,6 +150,7 @@ function paved(w, d, x, z, base, tileW, tileD, y = 0.025) {
   const m = box(w, 0.04, d, '#ffffff', x, y, z);
   m.material = new THREE.MeshLambertMaterial({ map }); m.castShadow = false;
 }
+const pathFrom = scene.children.length;
 paved(3.6, 19, 0, -2.5, cobble, 2, 2);        // pangunahing daan
 paved(16.1, 1.8, 9.85, 0.2, cobble, 2, 2);    // liko papunta sa bahay (lampas sa bangko)
 paved(1.8, 4.3, 17, -2.85, cobble, 2, 2);     // hanggang pinto
@@ -168,6 +173,7 @@ paved(1.8, 4.3, 17, -2.85, cobble, 2, 2);     // hanggang pinto
   });
   curbs.castShadow = curbs.receiveShadow = true; scene.add(curbs);
 }
+zones.path.add(...scene.children.slice(pathFrom));
 const deckMap = pixelMap(64, 64, g => {
   for (let row = 0; row < 4; row++) {
     g.fillStyle = ['#b98a58', '#ad7d4d', '#c29462', '#b28353'][row]; g.fillRect(0, row * 16, 64, 16);
@@ -247,7 +253,7 @@ function skin(m, map) {
 // ----- Medium graphics: mas detalyadong balat at dahon ng puno -----
 const treeSkins = []; // [material, orihinal na texture]
 function treeSkin(m, map) { treeSkins.push([m.material, map]); return skin(m, map); }
-let barkHD, leafHD, coreHD;
+let barkHD;
 function makeTreeHD() {
 barkHD = canvasTexture(64, 64, g => {
   g.fillStyle = '#e8e1da'; g.fillRect(0, 0, 64, 64);
@@ -259,24 +265,12 @@ barkHD = canvasTexture(64, 64, g => {
   for (const [x, y] of [[18, 20], [46, 46]]) // mata ng kahoy
     for (const [r, c] of [[7, '#8b7d70'], [4.5, '#dcd2c6'], [2, '#6b5d52']]) { g.fillStyle = c; g.beginPath(); g.ellipse(x, y, r * 0.65, r, 0, 0, 7); g.fill(); }
 });
-const leaves64 = back => canvasTexture(64, 64, g => {
-  if (back) { g.fillStyle = back; g.fillRect(0, 0, 64, 64); }
-  for (let i = 0; i < 45; i++) { // madilim sa ilalim, maliwanag sa ibabaw
-    const len = 8 + Math.random() * 4;
-    g.save(); g.translate(12 + Math.random() * 40, 12 + Math.random() * 40); g.rotate(Math.random() * 6.3);
-    g.fillStyle = ['#a9c29c', '#cbe0bd', '#e6f5d6', '#ffffff', '#fbffd2'][i / 9 | 0];
-    g.beginPath(); g.moveTo(-len, 0); g.quadraticCurveTo(0, -len * 0.8, len, 0); g.quadraticCurveTo(0, len * 0.8, -len, 0); g.fill();
-    g.strokeStyle = '#00000040'; g.beginPath(); g.moveTo(-len, 0); g.lineTo(len * 0.7, 0); g.stroke();
-    g.restore();
-  }
-});
-leafHD = leaves64(); coreHD = leaves64('#879a7e');
-for (const t of [barkHD, leafHD, coreHD]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; }
+barkHD.wrapS = barkHD.wrapT = THREE.RepeatWrapping; barkHD.anisotropy = 4;
 }
 
 // ----- Trees -----
 const treeSpots = [], crowns = [], leafGeo = new THREE.BoxGeometry(1, 1, 1);
-const leafPaint = new THREE.MeshLambertMaterial({ map: foliage });
+const leafPaint = new THREE.MeshLambertMaterial({ vertexColors: true }); // buong kulay, walang dahon-dahon
 const leafShades = ['#2b7a39', '#37943f', '#4cad47', '#6fc24e', '#a3d95c'].map(c => new THREE.Color(c));
 function branch(from, to, thick) {
   const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to);
@@ -316,24 +310,18 @@ function tree(x, z, height, clumps) {
   spot.scale.set(1, 1, 1);
   const crown = new THREE.Group(); crown.position.set(x, height, z); scene.add(crown);
   crowns.push(crown);
-  const each = 260, leaves = new THREE.InstancedMesh(leafGeo, leafPaint, clumps.length * each);
-  const order = shuffle([...Array(clumps.length * each).keys()]);
+  // estilong Roblox: dikit-dikit na bloke, iisang mesh (isang draw call) bawat puno
+  const chunks = []; // [x, y, z, lapad, taas, shade]
   clumps.forEach(([cx, cy, cz, r], k) => {
     if (cx || cz) branch([x, height - 0.3, z], [x + cx, cy, z + cz], 0.24);
-    for (let i = 0; i < each; i++) {
-      // pantay na kalat, may maliliit na umbok para hindi bilog na bola
-      const up = 1 - 2 * (i + 0.5) / each, side = Math.sqrt(1 - up * up), a = i * 2.4;
-      const bump = 0.12 * Math.sin(a * 3 + k) * Math.sin(up * 7);
-      const reach = r * (0.82 + bump + Math.random() * 0.22);
-      spot.position.set(cx + Math.cos(a) * side * reach, cy - height + up * reach * 0.76, cz + Math.sin(a) * side * reach);
-      spot.rotation.set(Math.random() * 0.5 - 0.25, Math.random() * 1.5, Math.random() * 0.5 - 0.25);
-      spot.scale.setScalar(r * (0.15 + Math.random() * 0.12));
-      spot.updateMatrix(); leaves.setMatrixAt(order[k * each + i], spot.matrix);
-      const shade = Math.min(4, Math.max(0, Math.floor((up + 1) * 2 + Math.random() * 1.3 - 0.2)));
-      leaves.setColorAt(order[k * each + i], leafShades[shade]);
-    }
-    treeSkin(box(r * 1.05, r * 0.75, r * 1.05, '#2f8038', cx, cy - height, cz, crown), foliage); // siksik na gitna
+    const y = cy - height, tone = k % 2;
+    chunks.push([cx, y, cz, r * 1.7, r * 1.05, 1 + tone], [cx, y + r * 0.7, cz, r * 1.15, r * 0.5, 2 + tone], [cx, y - r * 0.65, cz, r * 1.25, r * 0.35, tone]);
   });
+  const leaves = new THREE.Mesh(mergeGeos(chunks.map(([bx, by, bz, w, h, shade]) => {
+    spot.position.set(bx, by, bz); spot.rotation.set(0, 0, 0); spot.scale.set(w, h, w); spot.updateMatrix();
+    return { geo: leafGeo, matrix: spot.matrix.clone(), color: leafShades[shade] };
+  })), leafPaint);
+  crown.userData.chunks = chunks;
   spot.rotation.set(0, 0, 0); spot.scale.setScalar(1);
   leaves.castShadow = leaves.receiveShadow = true;
   crown.add(leaves);
@@ -343,13 +331,20 @@ function tree(x, z, height, clumps) {
 const TREE = { x: -13, z: -9, half: 0.6 };
 const appleTree = tree(TREE.x, TREE.z, 2.8, [[0, 4.6, 0, 2.1], [-1.7, 3.7, 0.7, 1.3], [1.8, 4.1, -0.9, 1.4], [0.3, 3.5, -1.8, 1.2], [0, 5.9, 0, 1.3]]);
 for (const [x, y, z] of [[-1.1, 4.1, 1.85], [0.8, 4.7, 1.95], [2.1, 4.9, 0.3], [-2.5, 3.5, 1.6], [-1.8, 5, -0.6], [2.9, 3.9, -0.6], [0.4, 3, -2.9], [0.2, 6.1, 1.25]])
-  box(0.38, 0.38, 0.38, '#ff3b3b', x, y - 2.8, z, appleTree);
+{ // itulak palabas hanggang lumitaw sa labas ng mga bloke
+  let ax = x, az = z;
+  const ay = y - 2.8, buried = () => appleTree.userData.chunks.some(([cx, cy, cz, w, h]) => Math.abs(ax - cx) < w / 2 && Math.abs(ay - cy) < h / 2 && Math.abs(az - cz) < w / 2);
+  while (buried()) { ax *= 1.04; az *= 1.04; }
+  box(0.38, 0.38, 0.38, '#ff3b3b', ax, ay, az, appleTree);
+}
 
 // ----- Village -----
 const solids = [[TREE.x, TREE.z, TREE.half, TREE.half]]; // x, z, half width, half depth
+zoneSolids.tree.push(solids[0]);
 const solid = (w, h, d, color, x, y, z) => { box(w, h, d, color, x, y, z); solids.push([x, z, w / 2, d / 2]); };
 const houseSkins = [], lowRoof = [];
 const houseSkin = (m, map) => { houseSkins.push([m.material, map]); return skin(m, map); };
+const houseFrom = scene.children.length, houseSolidFrom = solids.length;
 // House: walls with see-through windows and a door that opens
 function wall(cx, cz, len, alongX, win) {
   const part = (off, w, y, h) => houseSkin(box(alongX ? w : 0.3, h, alongX ? 0.3 : w, '#f6e2b8', cx + (alongX ? off : 0), y, cz + (alongX ? 0 : off)), siding);
@@ -408,11 +403,13 @@ const doorSolid = [17, -5, 0.8, 0.15];
 // Collision for the door panel once it has swung inward, so nobody walks through it
 const leafSolid = [999, -5.8, 0.08, 0.8];
 solids.push(doorSolid, leafSolid);
+zones.house.add(...scene.children.slice(houseFrom));
+zoneSolids.house.push(...solids.slice(houseSolidFrom));
 let doorOpen = false, doorAuto = false, doorForce = null, doorSwing = 1;
 // Iisa lang ang basket; ang server ang may alam kung sino ang may dala
 let basket = { holder: null, held: false, x: -9.4, y: 0.06, z: 8.6 };
 // ----- Medium graphics: mas detalyadong bahay (walang dagdag na collision) -----
-const houseHD = new THREE.Group(); scene.add(houseHD);
+const houseHD = new THREE.Group(); zones.house.add(houseHD);
 const doorHD = new THREE.Group(); door.add(doorHD);
 function buildHouseHD() {
   const map64 = paint => { const t = canvasTexture(64, 64, paint); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
@@ -499,7 +496,8 @@ const wirePaint = new THREE.MeshLambertMaterial({ color: '#14532d' });
 const capPaint = new THREE.MeshLambertMaterial({ color: '#1f2937' });
 const lowLights = new THREE.Group(), medLights = new THREE.Group(), allLights = new THREE.Group();
 scene.add(lowLights, medLights, allLights);
-let lightSet = allLights;
+const eaves = new THREE.Group(); scene.add(eaves); // ilaw sa gilid ng bubong
+let lightSet = eaves;
 function wire(points, radius = 0.025) {
   const curve = new THREE.CatmullRomCurve3(points, false, 'catmullrom', 0.1);
   lightSet.add(new THREE.Mesh(new THREE.TubeGeometry(curve, points.length * 4, radius, 5), wirePaint));
@@ -557,6 +555,8 @@ const glow = new THREE.Points(glowGeo, new THREE.PointsMaterial({ size: 0.9, map
 scene.add(glow);
 
 // ----- Parol on top of the roof -----
+zones.house.add(lowLights, medLights, eaves);
+const parolFrom = scene.children.length;
 const parol = new THREE.Group(); parol.position.set(17, 7.75, -4.9); scene.add(parol);
 const parolParts = []; // glowing pieces and their lit color
 function parolPiece(geo, color, z = 0) {
@@ -583,6 +583,7 @@ for (const k of [-1, 1]) // buntot
 box(0.14, 1.2, 0.14, '#8a5a3b', 17, 6.55, -4.9);
 const parolGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: bulbHalo, color: '#ffc457', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
 parolGlow.scale.setScalar(5); parol.add(parolGlow);
+zones.house.add(...scene.children.slice(parolFrom));
 
 // Lights are off by day; they switch on as it gets dark. The pattern changes every 4 seconds
 function blinkBulbs(t) {
@@ -593,7 +594,7 @@ function blinkBulbs(t) {
       : mode === 1 ? (i - step * 2 + 100000) % 8 < 3            // habulan
       : mode === 2 ? Math.floor(t * 2.5) % 2 === 0              // sabay-sabay
       : (i * 7 + step) % 5 < 2;                                 // kislap
-    const lit = b.set.visible ? (b.always ? 1 : power) * (on ? 1 : 0.15) : 0;
+    const lit = b.set.visible && (b.always || !zoneOff.has('house')) ? (b.always ? 1 : power) * (on ? 1 : 0.15) : 0;
     b.lit.setColorAt(b.i, bulbTint.copy(b.color).multiplyScalar(0.4 + 0.6 * lit)); // 0.4 = unlit glass
     colors.setXYZ(i, b.color.r * lit, b.color.g * lit, b.color.b * lit);
   });
@@ -620,6 +621,7 @@ function lumber(w, h, d, color, x, y, z, map = woodH) {
   const m = box(w, h, d, color, x, y, z); m.material.map = map; return m;
 }
 // Mesa at dalawang upuan sa loob
+const tableFrom = scene.children.length, tableSolidFrom = solids.length;
 solids.push([17, -9.8, 0.8, 0.5]);
 lumber(1.7, 0.1, 1.1, '#a86c3a', 17, 0.86, -9.8);
 box(0.45, 0.02, 1.12, '#c0453b', 17, 0.92, -9.8);
@@ -636,8 +638,11 @@ for (const x of [15, 19]) {
   lumber(0.66, 0.16, 0.07, '#b9773c', x, 1.12, -10.03);
   lumber(0.66, 0.24, 0.07, '#b9773c', x, 1.52, -10.03);
 }
+zones.house.add(...scene.children.slice(tableFrom));
+zoneSolids.house.push(...solids.slice(tableSolidFrom));
 // Pond
 // Swimming pool: moving waves, tiled floor seen through the water, sky reflection
+const poolFrom = scene.children.length;
 const waterTime = { value: 0 }, waterNight = { value: 0 };
 const water = new THREE.Mesh(new THREE.PlaneGeometry(10, 8, 80, 64).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
   uniforms: { time: waterTime, night: waterNight },
@@ -677,6 +682,7 @@ for (const z of [10.6, 11.4]) { // hagdan
 }
 for (const y of [-0.65, -0.35, -0.05]) box(0.1, 0.08, 0.8, '#cfd8dc', -12.15, y, 11);
 
+zones.pool.add(...scene.children.slice(poolFrom));
 // Dig the pool: the ground becomes four pieces around a hole, plus a tiled floor and walls
 scene.remove(blocks[0].mesh); blocks.length = 0;
 for (const [w, d, x, z] of [[80, 47, 0, -16.5], [80, 25, 0, 27.5], [18, 8, -31, 11], [52, 8, 14, 11]]) {
@@ -697,9 +703,11 @@ function tiles(w, h, d, x, y, z, across, down) {
   m.material = new THREE.MeshLambertMaterial({ map }); m.castShadow = false;
   return m;
 }
+const tileFrom = scene.children.length;
 blocks.push({ mesh: tiles(10, 1, 8, -17, -1.45, 11, 16, 13), w: 10, d: 8 }); // floor top is -0.95
 for (const z of [7.03, 14.97]) tiles(10, 0.95, 0.06, -17, -0.475, z, 16, 2);
 for (const x of [-21.97, -12.03]) tiles(0.06, 0.95, 8, x, -0.475, 11, 13, 2);
+zones.pool.add(...scene.children.slice(tileFrom));
 // Benches and lamp posts along the path
 for (const x of [-4, 4]) {
   const back = Math.sign(x), iron = '#2b343b';
@@ -723,6 +731,7 @@ for (const x of [-4, 4]) {
   }
 }
 const glass = [];
+const lampFrom = scene.children.length, lampSolidFrom = solids.length;
 for (const x of [-3, 3]) for (const z of [-10, 5]) {
   solids.push([x, z, 0.125, 0.125]);
   const dark = '#263238', gold = '#d4a84b';
@@ -739,9 +748,12 @@ for (const x of [-3, 3]) for (const z of [-10, 5]) {
   box(0.72, 0.1, 0.72, dark, x, 3.66, z); box(0.46, 0.14, 0.46, dark, x, 3.78, z);
   box(0.14, 0.18, 0.14, gold, x, 3.93, z);
 }
+zones.lamp.add(...scene.children.slice(lampFrom));
+zoneSolids.lamp.push(...solids.slice(lampSolidFrom));
 // More trees
 for (const [x, z] of [[-26, -14], [-22, 24], [24, 14], [28, -22], [8, 27], [-30, 2]]) {
   solids.push([x, z, 0.5, 0.5]);
+  zoneSolids.tree.push(solids.at(-1));
   tree(x, z, 2.6, [[0, 4.2, 0, 1.9], [-1.3, 3.4, 0.5, 1.1], [1.3, 3.5, -0.6, 1.2], [0, 5.5, 0, 1.2]]);
 }
 // ----- Picnic blanket, basket and grill -----
@@ -934,6 +946,7 @@ for (const [x, z, c, turn] of [[-10.1, 10, '#42a5f5', 0.2], [-7.4, 7.7, '#ffca28
 }
 // malaking payong na may tadyang at borlas
 solids.push([-10.2, 12, 0.1, 0.1]);
+zoneSolids.picnic.push(solids.at(-1));
 round(0.07, 0.07, 3.5, '#a86c3a', -10.2, 1.75, 12, 10);
 for (let k = 0; k < 8; k++) {
   const color = k % 2 ? '#fffaf0' : '#e53935', a = (k + 0.5) * Math.PI / 4;
@@ -953,6 +966,7 @@ for (const [dx, y, c] of [[-0.14, 1.04, '#ff6b8b'], [0.01, 1.16, '#ffffff'], [0.
 }
 const GX = -7, GZ = 13.8;
 solids.push([GX, GZ, 1.3, 0.6]);
+zoneSolids.picnic.push(solids.at(-1));
 for (const x of [-0.75, 0.75]) for (const z of [-0.35, 0.35]) box(0.1, 0.8, 0.1, '#263238', GX + x, 0.4, GZ + z);
 for (const x of [-0.75, 0.75]) for (const z of [-0.43, 0.43]) { box(0.26, 0.26, 0.07, '#15191c', GX + x, 0.13, GZ + z); box(0.09, 0.09, 0.09, '#cfd8dc', GX + x, 0.13, GZ + z); }
 box(1.6, 0.06, 0.78, '#455a64', GX, 0.34, GZ); // ilalim na patungan
@@ -989,45 +1003,47 @@ const smoke = Array.from({ length: 18 }, () => {
   return p;
 });
 
+zones.picnic.add(...smoke);
+
 // ----- Low detail pag malayo: puno at picnic -----
 const radiusOf = m => { m.geometry.boundingSphere || m.geometry.computeBoundingSphere(); return m.geometry.boundingSphere.radius * Math.max(m.scale.x, m.scale.y, m.scale.z); };
 function lodGroup(x, z, far, roots) {
-  const small = [], cores = [], leaves = [];
+  const small = [], leaves = [];
   for (const root of roots) if (root !== basketModel) root.traverse(o => {
-    if (o.isInstancedMesh) { o.userData.full = o.count; leaves.push(o); }
+    if (o.isInstancedMesh) { o.userData.full ||= o.count; leaves.push(o); }
     else if (o.isSprite || o.userData.lodSmall || (o.isMesh && radiusOf(o) < 0.6)) small.push(o); // maliliit na detalye
-    else if (o.isMesh && crowns.includes(o.parent)) cores.push(o); // gitna ng puno: ito na lang ang dahon sa malayo
   });
-  return { x, z, far, small: shuffle(small), cores, leaves, low: false, t: 0 }; // t: 0 = buo, 1 = simple
+  return { x, z, far, small: shuffle(small), leaves, low: false, t: 0, dirty: true }; // t: 0 = buo, 1 = simple
 }
 const picnicParts = scene.children.slice(picnicFrom);
 let lodList;
 function updateLOD(dt) {
-  lodList ||= [...treeSpots.map(([x, z, parts]) => lodGroup(x, z, 20, parts)), lodGroup(-7.3, 10.8, 18, picnicParts)];
+  lodList ||= [...treeSpots.map(([x, z, parts]) => lodGroup(x, z, 20, parts))];
   for (const g of lodList) {
-    g.low = lite && Math.hypot(camera.position.x - g.x, camera.position.z - g.z) > g.far + (g.low ? -2 : 2);
+    // Low: simple pag lampas 20 bloke. Medium: lampas 28, at may natitira pang dahon
+    g.low = Math.hypot(camera.position.x - g.x, camera.position.z - g.z) > (lite ? g.far : 28) + (g.low ? -2 : 2);
     const goal = g.low ? 1 : 0;
-    if (g.t === goal) continue;
-    g.t = goal ? Math.min(1, g.t + dt / 1.5) : Math.max(0, g.t - dt / 1.5); // paunti-unti, mga 2 segundo
-    const gone = Math.round(g.t * g.small.length), grow = Math.min(1, g.t * 1.5);
+    if (g.t === goal && !g.dirty) continue;
+    g.dirty = false;
+    g.t = g.t < goal ? Math.min(goal, g.t + dt / 1.5) : Math.max(goal, g.t - dt / 1.5); // paunti-unti, mga 2 segundo
+    const gone = Math.round(g.t * g.small.length);
     g.small.forEach((o, i) => o.visible = i >= gone);
     for (const m of g.leaves) { m.count = Math.round((1 - g.t) * m.userData.full); m.visible = m.count > 0; }
-    for (const c of g.cores) c.scale.set(1 + 0.6 * grow, 1 + 0.8 * grow, 1 + 0.6 * grow);
   }
 }
 
 // Leaves sway in the breeze; lamp glass is pale by day and warm at night
 const paneDay = new THREE.Color('#b9cdd3'), paneNight = new THREE.Color('#fff0b0');
 function updateScenery(t) {
-  smoke.forEach((p, i) => { // each puff rises, grows and fades, then starts again
+  if (!zoneOff.has('picnic')) smoke.forEach((p, i) => { // each puff rises, grows and fades, then starts again
     const life = (t * 0.28 + i / smoke.length) % 1;
     p.position.set(GX + Math.sin(i * 2.4) * 0.45 * (1 - life) + life * life * 0.9 + Math.sin(t * 1.5 + i) * 0.12 * life, 1.3 + life * 2.8, GZ + Math.cos(i * 1.7) * 0.25);
     p.scale.setScalar(0.35 + life * 1.4);
     p.material.opacity = Math.min(1, life * 6) * (1 - life) * 0.75;
   });
-  coals.forEach((c, i) => c.material.color.setHSL(0.04, 1, 0.38 + 0.18 * Math.sin(t * 5 + i * 2)));
-  crowns.forEach((c, i) => c.rotation.set(Math.sin(t * 0.9 + i) * 0.018, 0, Math.sin(t * 1.3 + i * 2) * 0.022));
-  for (const g of glass) g.material.color.copy(paneDay).lerp(paneNight, dayMix);
+  if (!zoneOff.has('picnic')) coals.forEach((c, i) => c.material.color.setHSL(0.04, 1, 0.38 + 0.18 * Math.sin(t * 5 + i * 2)));
+  if (!zoneOff.has('tree')) crowns.forEach((c, i) => c.rotation.set(Math.sin(t * 0.9 + i) * 0.018, 0, Math.sin(t * 1.3 + i * 2) * 0.022));
+  if (!zoneOff.has('lamp')) for (const g of glass) g.material.color.copy(paneDay).lerp(paneNight, dayMix);
 }
 
 // ----- Sky, clouds and faraway islands -----
@@ -1112,8 +1128,10 @@ box(0.5, SCREEN.y, 0.5, '#37474f', 5, SCREEN.y / 2, SCREEN.z - 0.25);
     const done = bake(scene, loose, { skip, small: m => radiusOf(m) < 0.6, skins: treeSkins });
     parts.splice(0, parts.length, ...parts.filter(o => o === basketModel), ...done);
   }
+  zones.tree.add(...treeSpots.flatMap(t => t[2]));
   const lod = new Set([...treeSpots.flatMap(t => t[2]), ...picnicParts]);
   bake(scene, scene.children.filter(o => !lod.has(o)), { skip, skins: treeSkins });
+  for (const zone of [zones.house, zones.pool, zones.lamp, zones.path]) bake(zone, [...zone.children], { skip, skins: treeSkins });
 }
 
 // Default na picture ng TV: pagbati sa Pasko na may kumukutitap na ilaw at mga sticker
@@ -1166,7 +1184,7 @@ function drawTv(g, step) {
 let tvStep = 0;
 const idleTexture = canvasTexture(1280, 720, g => { g.scale(2, 2); drawTv(g, 0); });
 setInterval(() => {
-  if (aiTest || videoOn || document.hidden || !tvQuad) return;
+  if (aiTest || heat || videoOn || document.hidden || !tvQuad) return;
   const xs = tvQuad.map(p => p[0]), ys = tvQuad.map(p => p[1]); // wala sa screen: huwag nang iguhit
   if (Math.max(...xs) < 0 || Math.min(...xs) > innerWidth || Math.max(...ys) < 0 || Math.min(...ys) > innerHeight) return;
   if (++tvStep % 2 && lite) return;
@@ -1346,6 +1364,7 @@ let sitT = 0, sitFrom = null, sitArmed = true, sitReleased = false;
 let airTuck = false, vault = null;
 const WINDOWS = [[14.85, -5, true], [19.15, -5, true], [17, -11, true], [13.65, -8, false], [20.35, -8, false]];
 function findVault(p, r) {
+  if (zoneOff.has('house')) return null;
   for (const [cx, cz, alongX] of WINDOWS) {
     const off = alongX ? p.x - cx : p.z - cz, depth = alongX ? p.z - cz : p.x - cx;
     const facing = alongX ? Math.cos(r) : Math.sin(r);
@@ -1845,10 +1864,10 @@ const closeness = (d, range) => THREE.MathUtils.clamp(1 - (d - range) / FADE_FAR
 // Pinakamalapit na bagay kahit wala pa sa abot, para unti-unting lumitaw ang E
 function actNear() {
   if (!act.hidden) return { goal: 1, label: act.dataset.label, at: null };
-  const list = [[17, 1.6, -5, 2.4, doorOpen ? 'Isara ang pinto' : 'Buksan ang pinto']];
+  const list = zoneOff.has('house') ? [] : [[17, 1.6, -5, 2.4, doorOpen ? 'Isara ang pinto' : 'Buksan ang pinto']];
   list.push([SHOP.x, 1.6, SHOP.z + 1.1, 1.8, shopLabel()]);
   list.push([BENCH.x, 1.7, BENCH.z + 0.6, 2.7, 'Gumawa ng UTP cable']);
-  if (basket.holder === null) list.push([basket.x, basket.y + 1.5, basket.z, 1.8, 'Kunin ang basket']);
+  if (basket.holder === null && !zoneOff.has('picnic')) list.push([basket.x, basket.y + 1.5, basket.z, 1.8, 'Kunin ang basket']);
   let best = { goal: 0 };
   for (const [x, y, z, range, label] of list) {
     const goal = joined && toScreen(x, y, z) ? closeness(Math.hypot(pos.x - x, pos.z - z), range) : 0;
@@ -1879,7 +1898,7 @@ function drawPrompt(h, button, { goal, label, at }, dt) {
   h.sprite.material.opacity = h.k;
 }
 // Upuang nadidikitan ng player (mga bangko sa x = ±4 ay mas makitid ang puwesto)
-const touchSeat = () => SEATS.find(([x, z]) => Math.abs(pos.x - x) < 0.95 && Math.abs(pos.z - z) < (Math.abs(x) === 4 ? 0.6 : 0.95) &&
+const touchSeat = () => SEATS.find(([x, z]) => !(z === -9.6 && zoneOff.has('house')) && Math.abs(pos.x - x) < 0.95 && Math.abs(pos.z - z) < (Math.abs(x) === 4 ? 0.6 : 0.95) &&
   ![...others.values()].some(o => o.t.s && Math.hypot(o.t.x - x, o.t.z - z) < 0.3));
 function stand() {
   const [x, z, r] = seat; seat = null; sitT = 0; sitArmed = false;
@@ -1890,9 +1909,9 @@ function target() {
   if (ground?.balcony) return { kind: 'tele', label: 'Teleport pababa', at: ground.tele };
   if (Math.hypot(pos.x - OBBY_SWITCH.x, pos.z - OBBY_SWITCH.z) < 2.5 && pos.y < 2)
     return { kind: 'obby', label: obbyOn ? 'I-OFF ang Obby' : 'I-ON ang Obby', at: [OBBY_SWITCH.x, 1.7, OBBY_SWITCH.z] };
-  if (basket.holder === null && Math.hypot(pos.x - basket.x, pos.z - basket.z) < 1.8 && Math.abs(pos.y - basket.y) < 1.5)
+  if (!zoneOff.has('picnic') && basket.holder === null && Math.hypot(pos.x - basket.x, pos.z - basket.z) < 1.8 && Math.abs(pos.y - basket.y) < 1.5)
     return { kind: 'basket', label: 'Kunin ang basket', at: [basket.x, basket.y + 1.5, basket.z] };
-  if (Math.hypot(pos.x - 17, pos.z + 5) < 2.4)
+  if (!zoneOff.has('house') && Math.hypot(pos.x - 17, pos.z + 5) < 2.4)
     return { kind: 'door', label: doorOpen ? 'Isara ang pinto' : 'Buksan ang pinto', at: [17, 1.6, -5] };
   if (Math.hypot(pos.x - BENCH.x, pos.z - BENCH.z) < 2.7)
     return { kind: 'bench', label: 'Gumawa ng UTP cable', at: [BENCH.x, 1.7, BENCH.z + 0.6] };
@@ -1933,7 +1952,7 @@ function dropBasket() {
     x = pos.x; z = pos.z; y = floor();
   }
   if (y === -Infinity) y = 0;
-  if (y === 0 && Math.abs(x + 7.3) < 1.3 && Math.abs(z - 9.8) < 0.75) y = 0.56; // sa ibabaw ng mesa
+  if (!zoneOff.has('picnic') && y === 0 && Math.abs(x + 7.3) < 1.3 && Math.abs(z - 9.8) < 0.75) y = 0.56; // sa ibabaw ng mesa
   else if (y === 0 && Math.abs(x + 7.3) < 3.3 && Math.abs(z - 9.8) < 2.55) y = 0.06; // sa picnic blanket
   send({ type: 'basket', action: 'drop', x, y, z });
 }
@@ -2006,7 +2025,7 @@ const pickedPaint = new THREE.MeshLambertMaterial({ map: wood, color: '#ff9d8a',
 const buildBar = $('buildBar'), placeBtn = $('placeBtn'), removeBtn = $('removeBtn');
 let pin = null, picked = null, plan = null;
 const cell = v => Math.floor(v) + 0.5; // gitna ng 1x1 na kahon sa grid
-const overPool = (x, z) => x > -22 && x < -12 && z > 7 && z < 15;
+const overPool = (x, z) => !zoneOff.has('pool') && x > -22 && x < -12 && z > 7 && z < 15;
 const onMe = (x, z) => Math.abs(pos.x - x) < 0.5 + R && Math.abs(pos.z - z) < 0.5 + R;
 const sameSpot = (b, x, z) => Math.abs(x - b.mesh.position.x) < (1 + b.w) / 2 - 0.01 && Math.abs(z - b.mesh.position.z) < (1 + b.d) / 2 - 0.01;
 // Kung saan ilalagay kapag tinap: katabi ng mukha ng block na tinamaan
@@ -2184,6 +2203,7 @@ const lamps = [[-3, -10], [3, -10], [-3, 5], [3, 5], [17, -8]].map(([x, z]) => {
   l.position.set(x, 3, z); l.visible = false; scene.add(l);
   return l;
 });
+lamps.forEach((l, i) => zones[i < 4 ? 'lamp' : 'house'].add(l)); // ang ika-5 ay ilaw sa loob ng bahay
 let night = false;
 // Soft glow around each lamp post, and fireflies that slowly gather there
 const glowMap = canvasTexture(64, 64, c => {
@@ -2204,9 +2224,10 @@ const flyGeo = new THREE.BufferGeometry();
 flyGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FLIES * 3), 3));
 const swarm = new THREE.Points(flyGeo, new THREE.PointsMaterial({ ...glowPaint('#d9ff5a'), size: 0.3 }));
 swarm.frustumCulled = false; swarm.visible = false; scene.add(swarm);
+zones.lamp.add(...halos, swarm);
 let nightTime = 0;
 function stepNight(dt) {
-  if (!night) return;
+  if (!night || zoneOff.has('lamp')) return;
   nightTime += dt;
   const count = Math.min(FLIES, 4 + Math.floor(nightTime * 3)), at = flyGeo.attributes.position;
   flies.forEach((f, i) => {
@@ -2591,6 +2612,83 @@ for (const m of plants) m.visible = false;
 grass.anisotropy = 1;
 grass.needsUpdate = true;
 tap(tvDarkBtn, () => { tvDark = !tvDark; setSwitch(tvDarkBtn, !tvDark); });
+// Debug: X-ray = lumalabo ang mga pader, puno at gamit para makita ang mga player sa likod. Dito lang sa device mo.
+let xray = false, xrayTimer = 0, heat = false, aiTest = false, aiTimer = 0;
+const xraySaved = new Map();
+const xrayBtn = debugSwitch('🩻 X-ray', false);
+function xraySweep() {
+  const skip = new Set(blocks.map(b => b.mesh)), bodies = new Set(); // solid pa rin ang lupa at mga player
+  for (const body of [player, ...[...others.values()].map(o => o.body)]) body?.traverse(o => { skip.add(o); for (const m of [o.userData.solid || o.material || []].flat()) bodies.add(m); });
+  scene.traverse(o => {
+    if (!o.isMesh || skip.has(o) || o === panelMesh) return;
+    for (const m of [o.userData.solid || o.material].flat()) {
+      if (m.isShaderMaterial || bodies.has(m) || xraySaved.has(m)) continue;
+      xraySaved.set(m, { transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite, alphaTest: m.alphaTest });
+      Object.assign(m, { transparent: true, opacity: m.opacity * 0.22, depthWrite: false, alphaTest: m.alphaTest * 0.22 });
+      m.needsUpdate = true;
+    }
+  });
+}
+function setXray(on) {
+  xray = on;
+  clearInterval(xrayTimer);
+  if (on) { xraySweep(); xrayTimer = setInterval(xraySweep, 1000); }
+  else {
+    for (const [m, saved] of xraySaved) { Object.assign(m, saved); m.needsUpdate = true; }
+    xraySaved.clear();
+  }
+  setSwitch(xrayBtn, on);
+}
+// Triangle view = wireframe na may kulay ayon sa bigat. Isa lang sa dalawa ang puwedeng naka-ON.
+const heatBtn = debugSwitch('📊 Triangle view', false);
+function setHeat(on) {
+  heat = on;
+  setSwitch(heatBtn, on);
+  refreshView();
+}
+tap(xrayBtn, () => { if (heat) setHeat(false); setXray(!xray); });
+tap(heatBtn, () => { if (xray) setXray(false); setHeat(!heat); });
+// Debug: on/off ng Tree, Picnic, Pool, House. Dito lang sa device mo; naka-ON ulit pag reload.
+let poolCover = null; // damong takip sa butas pag naka-OFF ang pool
+function coverPool(on) {
+  if (!on) {
+    if (poolCover) { scene.remove(poolCover.mesh); blocks.splice(blocks.indexOf(poolCover), 1); }
+    return;
+  }
+  if (!poolCover) {
+    const map = grass.clone(); map.repeat.set(10 / GRASS_TILE, 8 / GRASS_TILE); map.needsUpdate = true;
+    map.offset.set((-17 - 5) / GRASS_TILE, -(11 + 4) / GRASS_TILE);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(10, 1, 8), [soil, soil, new THREE.MeshLambertMaterial({ map }), soil, soil, soil]);
+    mesh.position.set(-17, -0.5, 11); mesh.receiveShadow = true;
+    poolCover = { mesh, w: 10, d: 8 };
+  }
+  scene.add(poolCover.mesh); blocks.push(poolCover);
+  if (pos.x > -22 && pos.x < -12 && pos.z > 7 && pos.z < 15 && pos.y < 0) pos.y = 0; // iahon
+}
+// Naka-OFF = tinatanggal talaga sa scene (hindi lang itinatago) at binubura sa GPU. Naka-sync sa lahat.
+function freeGpu(root) {
+  root.traverse(o => {
+    o.geometry?.dispose();
+    for (const m of [o.material, o.userData.solid].flat()) if (m) { m.map?.dispose(); m.dispose(); }
+    if (o.isInstancedMesh) o.dispose();
+  });
+}
+function setZone(key, on) {
+  if (on !== zoneOff.has(key)) return; // ganito na
+  if (on) { zoneOff.delete(key); scene.add(zones[key]); }
+  else { zoneOff.add(key); scene.remove(zones[key]); freeGpu(zones[key]); }
+  for (const s of zoneSolids[key]) if (on) offSolids.delete(s); else offSolids.add(s);
+  if (key === 'pool') coverPool(!on);
+  if (key === 'house') glowGeo.setIndex(on ? null : bulbs.flatMap((b, i) => b.always ? [i] : [])); // pati ang silaw ng ilaw
+  setSwitch(zoneButtons[zoneKeys.indexOf(key)], on);
+}
+const zoneList = [['tree', '🌳 Tree'], ['picnic', '🧺 Picnic'], ['pool', '🏊 Pool'], ['house', '🏠 House'], ['lamp', '💡 Lamp'], ['path', '🛤️ Daan']];
+const zoneKeys = zoneList.map(([key]) => key);
+const zoneButtons = zoneList.map(([key, label]) => {
+  const button = debugSwitch(label, true);
+  tap(button, () => send({ type: 'zone', key, on: zoneOff.has(key) }));
+  return button;
+});
 // ----- Mod Menu: ulo (hawakan, isara, tabs) at isang pahina bawat tab -----
 const modHead = document.createElement('div'), modTitle = document.createElement('span'), modClose = document.createElement('button'), modTabs = document.createElement('div');
 modHead.className = 'modhead'; modTabs.className = 'tabs';
@@ -2601,7 +2699,7 @@ const panes = {};
 for (const [key, label, buttons] of [
   ['tools', 'Tools', [camBtn]],
   ['world', 'World', [nightBtn, freezeBtn, farBtn, pingTagBtn, noPingBtn]],
-  ['debug', 'Debug', [tvDarkBtn, botBtn]],
+  ['debug', 'Debug', [tvDarkBtn, xrayBtn, heatBtn, ...zoneButtons, botBtn]],
 ]) {
   const tab = document.createElement('button'), pane = panes[key] = document.createElement('div');
   tab.type = 'button'; tab.textContent = label; tab.dataset.for = key;
@@ -2792,34 +2890,95 @@ function applyFarTex() {
   });
 }
 
+// ----- Low graphics: simpleng model ng tubig at picnic (ang detalyado ay sa Medium) -----
+const lowWaterMap = canvasTexture(32, 32, g => {
+  g.fillStyle = '#2aa9e0'; g.fillRect(0, 0, 32, 32);
+  g.fillStyle = '#8fd8f5';
+  for (const [x, y, w] of [[3, 5, 8], [19, 11, 7], [8, 20, 9], [22, 27, 6]]) g.fillRect(x, y, w, 1);
+});
+lowWaterMap.magFilter = THREE.NearestFilter;
+lowWaterMap.wrapS = lowWaterMap.wrapT = THREE.RepeatWrapping;
+lowWaterMap.repeat.set(3, 2.4);
+const lowWater = new THREE.Mesh(new THREE.PlaneGeometry(10, 8).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ map: lowWaterMap, transparent: true, opacity: 0.78, depthWrite: false }));
+lowWater.position.copy(water.position);
+zones.pool.add(lowWater);
+const waterDay = new THREE.Color('#ffffff'), waterDark = new THREE.Color('#3d5590');
+
+const picnicHD = new THREE.Group(), picnicLow = new THREE.Group(), basketLow = new THREE.Group();
+for (const o of [...picnicParts]) if (o !== basketModel && !o.isSprite) picnicHD.add(o); // ang usok ay naiiwan
+const basketHD = [...basketModel.children];
+{
+  const block = (w, h, d, color, x, y, z, parent = picnicLow) => box(w, h, d, color, x, y, z, parent);
+  const rug = new THREE.Mesh(new THREE.PlaneGeometry(6.9, 5.4).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ map: gingham }));
+  rug.position.set(-7.3, 0.062, 9.8); rug.receiveShadow = true; picnicLow.add(rug);
+  // mesa, cake, pizza, pitsel
+  block(2.7, 0.1, 1.6, '#c8864a', -7.3, 0.5, 9.8);
+  for (const k of [-1, 1]) for (const n of [-1, 1]) block(0.12, 0.42, 0.12, '#8a5a3b', -7.3 + k * 1.15, 0.25, 9.8 + n * 0.6);
+  block(0.6, 0.35, 0.6, '#f48fb1', -8.05, 0.73, 9.8); block(0.62, 0.08, 0.62, '#fffdf7', -8.05, 0.94, 9.8);
+  block(0.85, 0.07, 0.85, '#e0a355', -7.1, 0.59, 9.8); block(0.7, 0.03, 0.7, '#ffd54f', -7.1, 0.64, 9.8);
+  block(0.34, 0.55, 0.34, '#ffa000', -6.3, 0.83, 9.6);
+  // plato na may sandwich, pakwan, at ubas
+  for (const [x, z] of [[-9.1, 11], [-5.6, 11], [-5.5, 8.7]]) { block(0.8, 0.05, 0.8, '#ffffff', x, 0.11, z); block(0.45, 0.2, 0.35, '#e8b86d', x, 0.23, z); }
+  block(1.8, 0.05, 0.8, '#a86c3a', -7.35, 0.1, 11.75);
+  for (let k = 0; k < 3; k++) { block(0.45, 0.22, 0.16, '#ef3e4a', -7.9 + k * 0.55, 0.28, 11.75); block(0.47, 0.07, 0.18, '#2e7d32', -7.9 + k * 0.55, 0.16, 11.75); }
+  block(0.45, 0.2, 0.45, '#7e57c2', -5.6, 0.19, 9.35);
+  // unan
+  for (const [x, z, c, turn] of [[-10.1, 10, '#42a5f5', 0.2], [-7.4, 7.7, '#ffca28', -0.15], [-4.6, 9.9, '#ab47bc', -0.25]])
+    block(0.9, 0.24, 1.1, c, x, 0.2, z).rotation.y = turn;
+  // payong
+  block(0.14, 3.5, 0.14, '#a86c3a', -10.2, 1.75, 12);
+  const stripes = canvasTexture(8, 1, g => { for (let k = 0; k < 8; k++) { g.fillStyle = k % 2 ? '#fffaf0' : '#e53935'; g.fillRect(k, 0, 1, 1); } });
+  stripes.magFilter = stripes.minFilter = THREE.NearestFilter; stripes.generateMipmaps = false;
+  const top = new THREE.Mesh(new THREE.ConeGeometry(2, 0.75, 8), new THREE.MeshLambertMaterial({ map: stripes, side: THREE.DoubleSide }));
+  top.position.set(-10.2, 3.45, 12); top.castShadow = true; picnicLow.add(top);
+  // ihawan
+  for (const x of [-0.75, 0.75]) block(0.12, 0.8, 0.8, '#263238', GX + x, 0.4, GZ);
+  block(1.8, 0.4, 1, '#c62828', GX, 0.95, GZ);
+  block(1.6, 0.04, 0.82, '#ff5722', GX, 1.17, GZ);
+  for (let i = 0; i < 4; i++) block(0.2, 0.12, 0.7, '#8e3514', GX - 0.54 + i * 0.36, 1.23, GZ);
+  block(1.8, 0.7, 0.1, '#b71c1c', GX, 1.5, GZ - 0.55);
+  for (const k of [-1, 1]) block(0.42, 0.08, 0.8, '#b98a58', GX + k * 1.1, 1.02, GZ);
+  // basket (nasa loob ng basketModel para nabubuhat pa rin)
+  block(1.2, 0.5, 1.2, '#c98d4b', 0, 0.28, 0, basketLow);
+  block(1.3, 0.08, 1.3, '#a86f3c', 0, 0.55, 0, basketLow);
+  for (const k of [-1, 1]) block(0.1, 0.55, 0.1, '#8a5a3b', k * 0.6, 0.85, 0, basketLow);
+  block(1.3, 0.1, 0.1, '#8a5a3b', 0, 1.15, 0, basketLow);
+}
+basketModel.add(basketLow);
+zones.picnic.add(picnicHD, picnicLow, basketModel);
+
 // Graphics: low (default) o medium; high ay coming soon
-let graphics = 'low', leafSize = 1;
+let graphics = 'low';
 try { if (localStorage.getItem('graphics') === 'medium') graphics = 'medium'; } catch {}
 const gfxButtons = document.querySelectorAll('[data-gfx]');
 let hdReady = false;
 function applyGraphics() {
+  const wasXray = xray;
+  if (wasXray) setXray(false); // ibalik muna bago palitan ang mga texture
+  if (aiTest || heat) restoreView();
   if (graphics === 'medium' && !hdReady) { hdReady = true; makeTreeHD(); buildHouseHD(); makeSkyHD(); }
-  const med = graphics === 'medium', size = med ? 1.2 : 1;
-  for (const [m, map] of treeSkins) m.map = !med ? map : map === bark ? barkHD : coreHD;
+  const med = graphics === 'medium';
+  for (const [m, map] of treeSkins) m.map = !med ? map : barkHD;
   for (const [m, low, high] of houseSkins) { m.map = med ? high : low; m.needsUpdate = true; }
   for (const m of lowRoof) m.visible = !med;
   houseHD.visible = doorHD.visible = medLights.visible = med;
   lowLights.visible = !med;
-  for (const c of crowns) for (const o of c.children) if (o.isInstancedMesh) o.castShadow = med;
-  leafPaint.map = med ? leafHD : foliage;
-  leafPaint.alphaTest = med ? 0.4 : 0;
-  leafPaint.side = med ? THREE.DoubleSide : THREE.FrontSide;
-  leafPaint.needsUpdate = true;
-  leafGeo.scale(size / leafSize, size / leafSize, size / leafSize); leafSize = size;
+  water.visible = picnicHD.visible = med;
+  lowWater.visible = picnicLow.visible = basketLow.visible = !med;
+  for (const o of basketHD) o.visible = med;
   sky.material.uniforms.med.value = med ? 1 : 0;
   sunBody.meshes[0].material.map = med ? sunRaysHD : sunRays;
   sunBody.meshes[1].material.map = med ? sunFaceHD : sunFace;
   moonBody.meshes[0].material.map = med ? moonFaceHD : moonFace;
   paintSky();
   lite = farTex = !med;
+  for (const g of lodList || []) g.dirty = true; // ilapat agad ang bagong dami ng dahon
   applyLite();
   applyFarTex(); // pagkatapos ng HD texture
   for (const b of gfxButtons) b.setAttribute('aria-checked', String(b.dataset.gfx === graphics));
+  if (aiTest || heat) refreshView();
+  if (wasXray) setXray(true);
 }
 for (const b of gfxButtons) b.addEventListener('click', () => {
   graphics = b.dataset.gfx;
@@ -3061,6 +3220,7 @@ function connect() {
     if (m.type === 'title') return showSong(m.title);
     if (m.type === 'sky') return setSky(m.at, m.frozen);
     if (m.type === 'obby') { setObby(m.on); return; }
+    if (m.type === 'zones') return zoneKeys.forEach(key => setZone(key, !m.off.includes(key)));
     if (m.type === 'door') return doorForce = m.force;
     if (m.type === 'basket') return basket = m;
     if (m.type === 'planks') return setPlanks(m.list);
@@ -3813,7 +3973,9 @@ function update(dt) {
   if (Math.abs(pos.x) < SCREEN.w / 2 + 0.7 && Math.abs(pos.z - SCREEN.z + 0.25) < 0.65)
     pos.z = SCREEN.z - 0.25 + (pos.z > SCREEN.z - 0.25 ? 0.65 : -0.65);
   // Solid things: push the player back out on the nearest side
-  for (const [x, z, hw, hd] of solids) {
+  for (const s of solids) {
+    if (offSolids.has(s)) continue;
+    const [x, z, hw, hd] = s;
     const dx = pos.x - x, dz = pos.z - z, gx = hw + R, gz = hd + R;
     if (Math.abs(dx) >= gx || Math.abs(dz) >= gz || pos.y >= 3) continue;
     if (gx - Math.abs(dx) < gz - Math.abs(dz)) pos.x = x + Math.sign(dx) * gx;
@@ -3835,7 +3997,7 @@ function update(dt) {
   }
   jumpPressed = restartPressed = false;
   updateObby();
-  const inside = Math.abs(pos.x - 17) < 3.35 && Math.abs(pos.z + 8) < 3;
+  const inside = !zoneOff.has('house') && Math.abs(pos.x - 17) < 3.35 && Math.abs(pos.z + 8) < 3;
   if (inside && pos.y > 1.4) { pos.y = 1.4; vy = Math.min(vy, 0); }
   if (!SEATS.some(([x, z]) => Math.hypot(pos.x - x, pos.z - z) < 1.4)) sitArmed = true;
   if (!seat && !resting && sitArmed && joined && ground && !sliding && !airTuck && !vault && standT <= 0) {
@@ -3957,7 +4119,11 @@ function update(dt) {
   stepSky();
   if (performance.now() - bulbAt > 80) { bulbAt = performance.now(); blinkBulbs(bulbAt / 1000); }
   updateScenery(performance.now() / 1000);
-  waterTime.value = performance.now() / 1000; waterNight.value = dayMix;
+  if (!zoneOff.has('pool')) {
+    waterTime.value = performance.now() / 1000; waterNight.value = dayMix;
+    lowWaterMap.offset.set(waterTime.value * 0.03 % 1, waterTime.value * 0.02 % 1);
+    lowWater.material.color.lerpColors(waterDay, waterDark, dayMix);
+  }
   sky.position.copy(camera.position);
   for (const c of clouds) c.position.x = c.position.x > 120 ? -120 : c.position.x + dt * 0.8;
   sun.position.set(pos.x + 12, pos.y + 22, pos.z + 14);
@@ -4004,12 +4170,12 @@ function updateViewHand(show) {
 const director = createDirector({
   camera, player, pos, send, tap, toast, blocks, planks, others, modMenu, draggable,
   seats: SEATS, // para sa paghahanap ng daan: bukas ang pinto pag lumapit, at iwasan ang dalawang puwedeng puwesto ng nakabukas na pinto
-  solids: () => [...solids.filter(s => s !== doorSolid && s !== leafSolid), [16.2, -4.2, 0.08, 0.8], [16.2, -5.8, 0.08, 0.8]],
+  solids: () => [...solids.filter(s => s !== doorSolid && s !== leafSolid && !offSolids.has(s)), ...(zoneOff.has('house') ? [] : [[16.2, -4.2, 0.08, 0.8], [16.2, -5.8, 0.08, 0.8]])],
   get joined() { return joined; }, get name() { return myName; }, get id() { return myId; },
   get yaw() { return yaw; }, set yaw(v) { yaw = v; },
   get grounded() { return !!ground; }, get seated() { return !!seat; }, get sitArmed() { return sitArmed; },
   get resting() { return restGoal > 0 || myAnim.rest > 0.05; }, get restAmount() { return myAnim.rest; },
-  get firstPerson() { return dist === 0 || (Math.abs(pos.x - 17) < 3.35 && Math.abs(pos.z + 8) < 3); },
+  get firstPerson() { return dist === 0 || (!zoneOff.has('house') && Math.abs(pos.x - 17) < 3.35 && Math.abs(pos.z + 8) < 3); },
   get basket() { return basket; }, get parrot() { return myParrot; },
   get botOn() { return botBtn.getAttribute('aria-checked') === 'true'; },
   setRunning: on => running = on,
@@ -4035,42 +4201,68 @@ function frozenFrame(dt) {
   actHint.sprite.visible = tvHint.sprite.visible = false;
 }
 
-// ----- AI Test Mode: skeleton (wireframe) na mundo para hindi mag-lag ang AI na nagte-test -----
-// Button sa login, o buksan ang site na may ?ai sa dulo. Itsura lang ang binabago, hindi ang laro.
-let aiTest = false, aiTimer = 0;
+// ----- Wireframe na mundo: AI Test Mode (login o ?ai) at Triangle view (Mod Menu → Debug) -----
+// Itsura lang ang binabago, hindi ang laro. Sa Triangle view, kita ang lahat ng triangle at may kulay ayon sa bigat.
 const wires = new Map();
-function wireFor(material) {
-  const color = [material].flat()[0].color, key = color ? color.getHex() : 0xffffff;
-  if (!wires.has(key)) wires.set(key, new THREE.MeshBasicMaterial({ color: new THREE.Color(key).lerp(new THREE.Color('#ffffff'), 0.35), wireframe: true, fog: false }));
-  return wires.get(key);
+function heatWire(color) {
+  if (!wires.has(color)) wires.set(color, new THREE.MeshBasicMaterial({ color, wireframe: true, fog: false }));
+  return wires.get(color);
 }
+const trianglesOf = o => ((o.geometry.index || o.geometry.attributes.position)?.count || 0) / 3 * (o.isInstancedMesh ? o.count : 1);
+const statBox = document.createElement('div');
+statBox.style.cssText = 'position:fixed;right:12px;top:64px;z-index:3;pointer-events:none;padding:6px 10px;border-radius:10px;background:#000c;color:#fff;font:12px/1.5 monospace;white-space:pre;display:none';
+document.body.append(statBox);
 function aiSweep() { // inuulit para masakop din ang mga bagong player at gamit
   const decor = new Set([sky]);
   for (const c of clouds) c.traverse(o => decor.add(o));
   scene.traverse(o => {
-    if (o.isInstancedMesh || o.isPoints || decor.has(o)) o.layers.disable(0); // damo, dahon, ilaw, ulap, langit
-    else if (o.isMesh && o !== panelMesh && !o.userData.solid) {
-      o.userData.solid = o.material; o.material = wireFor(o.material);
+    // AI Test Mode: tago ang damo, dahon, ulap at langit. Triangle view: kita lahat (maliban sa langit)
+    const hide = heat ? o === sky : o.isInstancedMesh || o.isPoints || decor.has(o);
+    if (hide) o.layers.disable(0); else o.layers.enable(0);
+    if (!o.isMesh || o === panelMesh || o === sky) return; // ang langit ay kailangan ang sarili niyang materyal
+    const real = o.userData.solid ||= o.material;
+    if (heat) {
+      const n = trianglesOf(o);
+      o.material = heatWire(n >= 5000 ? 0xff4d4d : n >= 1000 ? 0xffd23f : 0x4ade80);
+    } else {
+      const base = [real].flat()[0].color;
+      o.material = heatWire(new THREE.Color(base ? base.getHex() : 0xffffff).lerp(new THREE.Color('#ffffff'), 0.35).getHex());
     }
   });
   renderer.shadowMap.enabled = false;
-  if (renderer.getPixelRatio() !== 0.5) renderer.setPixelRatio(0.5);
+  if (renderer.getPixelRatio() !== (heat ? 0.75 : 0.5)) renderer.setPixelRatio(heat ? 0.75 : 0.5);
+  if (heat) {
+    let total = 0, heavy = 0;
+    scene.traverseVisible(o => {
+      if (!o.isMesh || !o.layers.test(camera.layers)) return;
+      const n = trianglesOf(o); total += n; if (n >= 5000) heavy++;
+    });
+    statBox.textContent = `△ triangles: ${Math.round(total).toLocaleString('en-US')}\ndraw calls: ${renderer.info.render.calls}\npula 5k+: ${heavy}  dilaw 1k+  berde magaan`;
+  }
+}
+function restoreView() {
+  clearInterval(aiTimer);
+  for (const root of [scene, ...Object.values(zones).filter(z => !z.parent)]) root.traverse(o => {
+    o.layers.enable(0);
+    if (o.userData.solid) { o.material = o.userData.solid; delete o.userData.solid; }
+  });
+  scene.background = null;
+  camera.far = 200; camera.updateProjectionMatrix();
+  renderer.shadowMap.enabled = true;
+  statBox.style.display = 'none';
+}
+function refreshView() {
+  restoreView();
+  if (!aiTest && !heat) { applyLite(); return; }
+  scene.background = new THREE.Color('#101828');
+  camera.far = heat ? 200 : 70; camera.updateProjectionMatrix();
+  statBox.style.display = heat ? 'block' : 'none';
+  aiSweep(); aiTimer = setInterval(aiSweep, 1000);
 }
 function setAiTest(on) {
   aiTest = on;
-  clearInterval(aiTimer);
   document.body.classList.toggle('ai-test', on);
-  scene.background = on ? new THREE.Color('#101828') : null;
-  camera.far = on ? 70 : 200; camera.updateProjectionMatrix();
-  if (on) { aiSweep(); aiTimer = setInterval(aiSweep, 1000); }
-  else {
-    scene.traverse(o => {
-      o.layers.enable(0);
-      if (o.userData.solid) { o.material = o.userData.solid; delete o.userData.solid; }
-    });
-    renderer.shadowMap.enabled = true;
-    applyLite();
-  }
+  refreshView();
   const button = document.getElementById('aiBtn');
   button.textContent = on ? '🤖 AI Test Mode: ON' : '🤖 AI Test Mode (magaan)';
   button.setAttribute('aria-pressed', String(on));
@@ -4101,7 +4293,7 @@ renderer.setAnimationLoop(now => {
   last = now;
   countFrame(now);
   updateLOD(dt);
-  renderer.shadowMap.needsUpdate = !aiTest && shadowFrame++ % shadowEvery === 0;
+  renderer.shadowMap.needsUpdate = !aiTest && !heat && shadowFrame++ % shadowEvery === 0;
   renderer.render(scene, camera);
   stickers.update();
 });
