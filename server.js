@@ -4,6 +4,13 @@ import os from 'node:os';
 import { WebSocketServer } from 'ws';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { webcrypto } from 'node:crypto';
+if (!globalThis.crypto) globalThis.crypto = webcrypto; // lumang Node
+// Kahit may problema ang relay, tatakbo pa rin ang laro
+const relay = async (req, res, allowed) => {
+  try { await (await import('./relay.js')).relay(req, res, allowed); }
+  catch (error) { console.log('Relay:', error.message); if (!res.headersSent) res.writeHead(502); res.end('Hindi gumagana ang relay dito'); }
+};
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -15,6 +22,8 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (url === '/relay' || url === '/relay-player') return relay(req, res, (token, id) =>
+    !!token && video.src.endsWith(`/embed/${id}`) && [...wss.clients].some(c => c.relayToken === token));
   if (url === '/health') { res.writeHead(200); return res.end('ok'); }
   // three.js is not in the zip: the player's browser downloads it online when the game opens
   if (url === '/three.js') {
@@ -162,6 +171,7 @@ const obbyMessage = () => JSON.stringify({ type: 'obby', on: obby });
 // Debug ni Marvin: mga parte ng mundo na naka-OFF (pareho sa lahat)
 const ZONES = ['tree', 'picnic', 'pool', 'house', 'lamp', 'path'];
 const zonesOff = new Set();
+let relayKey = globalThis.process?.env?.RELAY_KEY || ''; // optional na; puwedeng sa laro na itakda
 const zonesMessage = () => JSON.stringify({ type: 'zones', off: [...zonesOff] });
 const DOOR = { x: 17, z: -5 };
 const doorMessage = () => JSON.stringify({ type: 'door', force: doorForce });
@@ -242,7 +252,9 @@ function tangaStep() {
   if (now - tangaSent >= (tangaPing || 0)) { tangaSent = now; players.set(TANGA_ID, { ...body, ...(noPing ? {} : { ping: tangaMs }) }); }
 }
 
-wss.on('connection', ws => {
+wss.on('connection', (ws, req) => {
+  // local = mismong computer ng server (walang proxy sa gitna)
+  ws.local = !!req && !req.headers['x-forwarded-for'] && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
   const id = ws.id = nextId++;
   ws.on('error', () => {});
   ws.send(modsMessage()); // para alam agad kung naka-off ang ping
@@ -352,6 +364,22 @@ wss.on('connection', ws => {
       return sendPlayers(JSON.stringify(out));
     }
     if (p && m?.type === 'friend' && p.name.toLowerCase() === 'marvin') return friendMessage(id, m);
+    if (p && m?.type === 'relay' && p.name.toLowerCase() === 'marvin') {
+      const reply = (token, text, ask) => ws.send(JSON.stringify({ type: 'relay', token, text, ask }));
+      if (!m.on) { ws.relayToken = ''; return reply('', 'Relay OFF: direkta na ulit sa YouTube'); }
+      if (!ws.local) { // sa parehong computer: walang password. Sa iba: password na itinakda sa laro
+        const key = typeof m.key === 'string' ? m.key : '';
+        if (!key) return reply('', '', relayKey ? 'I-type ang relay password:' : 'Gumawa ng bagong relay password (6 letra pataas):');
+        if (Date.now() - (ws.lastRelay || 0) < 3000) return reply('', 'Sandali lang, subukan ulit.');
+        ws.lastRelay = Date.now();
+        if (!relayKey && key.length < 6) return reply('', 'Masyadong maikli ang password');
+        relayKey ||= key; // ang unang itinakda ang mananatili hanggang mag-restart ang server
+        if (key !== relayKey) return reply('', 'Mali ang relay password');
+      }
+      for (const c of wss.clients) c.relayToken = ''; // isa lang sa isang pagkakataon
+      ws.relayToken = crypto.randomUUID();
+      return reply(ws.relayToken, 'Relay ON (experimental), ikaw lang');
+    }
     if (p && m?.type === 'zone' && ZONES.includes(m.key) && typeof m.on === 'boolean' && p.name.toLowerCase() === 'marvin') {
       if (m.on) zonesOff.delete(m.key); else zonesOff.add(m.key);
       return sendPlayers(zonesMessage());

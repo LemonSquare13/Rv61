@@ -4,5 +4,8 @@ services:
     runtime: node
     plan: free
     buildCommand: npm ci
+    envVars:
+      - key: NODE_VERSION
+        value: 22
     startCommand: npm start
     healthCheckPath: /

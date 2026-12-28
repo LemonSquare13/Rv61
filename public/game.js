@@ -2689,6 +2689,14 @@ const zoneButtons = zoneList.map(([key, label]) => {
   tap(button, () => send({ type: 'zone', key, on: zoneOff.has(key) }));
   return button;
 });
+// Experimental: YouTube -> server -> ikaw lang
+const expLabel = document.createElement('strong'); expLabel.textContent = '🧪 Experimental';
+const relayBtn = debugSwitch('🔁 Server relay (YouTube)', false);
+tap(relayBtn, () => {
+  if (relayToken) return send({ type: 'relay', on: false });
+  if (!confirm('⚠️ EXPERIMENTAL\n\nAng server mo ang kukuha ng YouTube video at magpapasa sa iyo.\n• Labag ito sa Terms of Service ng YouTube\n• Puwedeng ma-block ang IP ng server mo\n• Malakas sa bandwidth, mga 360p lang, walang live\n• Puwedeng biglang hindi gumana\n\nI-ON pa rin?')) return;
+  send({ type: 'relay', on: true });
+});
 // ----- Mod Menu: ulo (hawakan, isara, tabs) at isang pahina bawat tab -----
 const modHead = document.createElement('div'), modTitle = document.createElement('span'), modClose = document.createElement('button'), modTabs = document.createElement('div');
 modHead.className = 'modhead'; modTabs.className = 'tabs';
@@ -2699,7 +2707,7 @@ const panes = {};
 for (const [key, label, buttons] of [
   ['tools', 'Tools', [camBtn]],
   ['world', 'World', [nightBtn, freezeBtn, farBtn, pingTagBtn, noPingBtn]],
-  ['debug', 'Debug', [tvDarkBtn, xrayBtn, heatBtn, ...zoneButtons, botBtn]],
+  ['debug', 'Debug', [tvDarkBtn, xrayBtn, heatBtn, ...zoneButtons, botBtn, expLabel, relayBtn]],
 ]) {
   const tab = document.createElement('button'), pane = panes[key] = document.createElement('div');
   tab.type = 'button'; tab.textContent = label; tab.dataset.for = key;
@@ -3220,6 +3228,14 @@ function connect() {
     if (m.type === 'title') return showSong(m.title);
     if (m.type === 'sky') return setSky(m.at, m.frozen);
     if (m.type === 'obby') { setObby(m.on); return; }
+    if (m.type === 'relay') {
+      const changed = m.token !== relayToken;
+      relayToken = m.token; setSwitch(relayBtn, !!relayToken);
+      if (m.ask) { const key = prompt(m.ask); if (key) send({ type: 'relay', on: true, key }); return; }
+      toast(m.text);
+      if (changed && videoKey) tv.src = tvSource(videoKey, Math.floor(videoAt || lastStart));
+      return;
+    }
     if (m.type === 'zones') return zoneKeys.forEach(key => setZone(key, !m.off.includes(key)));
     if (m.type === 'door') return doorForce = m.force;
     if (m.type === 'basket') return basket = m;
@@ -3623,6 +3639,13 @@ function toScreen(x, y, z) {
   return [(point.x + 1) / 2 * innerWidth, (1 - point.y) / 2 * innerHeight];
 }
 let videoPaused = false, videoKey = '', videoSeek = 0, pendingSeek = 0, videoAt = 0, videoLength = 0, videoLive = false, scrubbing = false, asked = 0;
+// Experimental relay: may token lang kapag ON; iba pang player ay direkta pa rin sa YouTube
+let relayToken = '', lastStart = 0;
+function tvSource(key, start) {
+  const v = { start }, id = key.match(/youtube\.com\/embed\/([\w-]{11})/)?.[1];
+  if (relayToken && id) return `/relay-player?t=${relayToken}&v=${id}&start=${start || 0}&paused=${videoPaused ? 1 : 0}&k=youtube`;
+  return `${key}?autoplay=1&playsinline=1&enablejsapi=1&fs=0${key.includes('youtube') ? `&origin=${encodeURIComponent(location.origin)}` : ''}${v.start && key.includes('youtube') ? `&start=${v.start}` : ''}`;
+}
 function setVideo(v) {
   const held = !v.off && !v.playing && v.src === videoKey; // naka-pause ang naka-load na video
   videoOn = !v.off && (v.playing || held);
@@ -3640,7 +3663,8 @@ function setVideo(v) {
   videoKey = key; tvMuted = false;
   watchVideo();
   pendingSeek = key.includes('streamable') ? v.start : 0;
-  if (key) tv.src = `${key}?autoplay=1&playsinline=1&enablejsapi=1&fs=0${key.includes('youtube') ? `&origin=${encodeURIComponent(location.origin)}` : ''}${v.start && key.includes('youtube') ? `&start=${v.start}` : ''}`;
+  lastStart = v.start;
+  if (key) tv.src = tvSource(key, v.start);
   else tv.removeAttribute('src');
   if (key) showSong(v.title);
   else if (!songName.textContent) songName.textContent = v.title;
@@ -3826,7 +3850,15 @@ function setTouch(on) {
 touchBtn.addEventListener('click', () => { touchBtn.blur(); setTouch(!document.body.classList.contains('touchtv')); });
 const toggleVideo = () => send({ type: 'video', action: 'toggle' });
 // Ang E ay nagbubukas at nagsasara ng panel
-const toggleMenu = () => { menuOpen = !menuOpen; if (menuOpen) setTouch(false); };
+// Iwas aksidente: ang menu na lumitaw sa ilalim ng daliri ay hindi tatanggap ng parehong pindot
+let menuAt = 0, dockArmed = false;
+for (const type of ['pointerdown', 'pointerup', 'click']) dock.addEventListener(type, e => {
+  if (type === 'click' && e.detail === 0) return; // keyboard
+  const early = performance.now() - menuAt < 450;
+  if (type === 'pointerdown' && !early) dockArmed = true;
+  if (early || !dockArmed) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+const toggleMenu = () => { menuOpen = !menuOpen; menuAt = performance.now(); dockArmed = false; if (menuOpen) setTouch(false); };
 tap(use, toggleMenu);
 addEventListener('keydown', e => {
   if (e.code !== 'KeyE' || e.repeat || e.target.tagName === 'INPUT') return;
