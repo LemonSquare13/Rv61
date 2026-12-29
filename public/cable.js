@@ -305,7 +305,7 @@ export function createBench({ scene, camera, beep, sign, onOpen, onClose, onDone
     @media (orientation:portrait) { #benchSection { right:auto; top:auto; left:50%; bottom:8px; translate:-50% 0; width:min(270px, 80vw); } }
     #benchDone { position:absolute; left:50%; bottom:14px; translate:-50% 0; min-height:52px; padding:12px 34px; border:0; border-radius:14px; background:#22c55e; color:#fff; box-shadow:0 5px 0 #15803d; font:700 20px Fredoka,"Trebuchet MS",sans-serif; white-space:nowrap; }
     @media (max-width:520px) { #benchGuide { grid-template-columns:repeat(4,1fr); } #benchTip { left:8px; translate:none; max-width:calc(100vw - 130px); font-size:14px; } #benchDone { bottom:24px; } }
-    body.bench :is(#hud, #corner, #bar, #hotbar, #stick, #jump, #duck, #sprint, #act, #use, #peek, #chat, #dock, .panel, #modBtn, #modMenu, #friendsList, #removeBtn, #help) { display:none !important; }
+    body.bench :is(#hud, #corner, #bar, #hotbar, #stick, #jump, #duck, #sprint, #act, #use, #peek, #chat, #dock, .panel, #friendsList, #removeBtn, #help) { display:none !important; }
   `;
   document.head.append(style);
   const ui = document.createElement('section'); ui.id = 'bench'; ui.hidden = true;

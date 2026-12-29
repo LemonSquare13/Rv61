@@ -110,14 +110,14 @@ function friendMessage(owner, m) {
 function hitMessage(m, id, ws) {
   const shooter = players.get(id), target = players.get(m.id);
   if (war && fighter(target) && target !== shooter) {
-    if (shooter.down || Date.now() - (ws.lastShot || 0) < 150) return;
+    if (shooter.down || Date.now() - (ws.lastShot || 0) < (m.ak === true ? 70 : 150)) return;
     ws.lastShot = Date.now();
     const clamp = v => Math.max(-1, Math.min(1, Number(v) || 0));
-    return damage(m.id === TANGA_ID ? body : target, m.head === true, clamp(m.dx), clamp(m.dz), shooter);
+    return damage(m.id === TANGA_ID ? body : target, m.head === true, clamp(m.dx), clamp(m.dz), shooter, m.ak === true);
   }
   const pal = [...pals.values()].find(q => q.id === m.id);
   if (!pal) return;
-  for (const c of wss.clients) if (c.readyState === 1 && c.id === pal.owner) c.send(JSON.stringify({ type: 'hit', name: pal.name, head: m.head === true, dx: Math.max(-1, Math.min(1, Number(m.dx) || 0)), dz: Math.max(-1, Math.min(1, Number(m.dz) || 0)) }));
+  for (const c of wss.clients) if (c.readyState === 1 && c.id === pal.owner) c.send(JSON.stringify({ type: 'hit', name: pal.name, ak: m.ak === true, head: m.head === true, dx: Math.max(-1, Math.min(1, Number(m.dx) || 0)), dz: Math.max(-1, Math.min(1, Number(m.dz) || 0)) }));
 }
 // Ang pinto at basket ay pareho para sa lahat
 // null = awtomatiko; true/false = pinilit gamit ang E hanggang makaalis ang lahat sa pinto
@@ -149,26 +149,40 @@ let war = false;
 const RESPAWN = 5000; // kusang respawn ng players at ni TaNga
 const warMessage = () => JSON.stringify({ type: 'war', on: war });
 const fighter = q => !!q && (!q.bot || q.id === TANGA_ID);
+let botScore = false; // Debug: kasama ang target bot sa kill
+const botScoreMessage = () => JSON.stringify({ type: 'botscore', on: botScore });
+const hitLog = new WeakMap(); // sino ang tumama sa iyo at kailan, para sa assist
+const STATS = ['hp', 'down', 'front', 'backAt', 'k', 'd', 'a'];
 const revive = q => Object.assign(q, { hp: 100, down: false, front: false, backAt: 0 });
 function syncTanga() {
   const seen = players.get(TANGA_ID);
   if (!body || !seen) return;
-  for (const k of ['hp', 'down', 'front', 'backAt']) if (body[k] === undefined) delete seen[k]; else seen[k] = body[k];
+  for (const k of STATS) if (body[k] === undefined) delete seen[k]; else seen[k] = body[k];
 }
 function setWar(on) {
   war = on;
   for (const q of [...players.values(), body]) {
     if (!fighter(q)) continue;
-    if (war) revive(q); else for (const k of ['hp', 'down', 'front', 'backAt']) delete q[k];
+    hitLog.delete(q);
+    if (war) Object.assign(revive(q), { k: 0, d: 0, a: 0 }); else for (const k of STATS) delete q[k];
   }
   syncTanga();
   sendPlayers(warMessage());
 }
-function damage(q, head, dx, dz, by) {
+function damage(q, head, dx, dz, by, ak) {
   if (!war || q.down) return;
   if (by) for (const c of wss.clients) if (c.readyState === 1 && c.id === q.id) c.send(JSON.stringify({ type: 'hurt', x: by.x || 0, z: by.z || 0 }));
-  q.hp = Math.max(0, q.hp - (head ? 50 : 25));
+  q.hp = Math.max(0, q.hp - (ak ? head ? 30 : 12 : head ? 50 : 25));
+  const hits = hitLog.get(q) || new Map(), now = Date.now();
+  if (by) hitLog.set(q, hits.set(by.id, now));
   if (q.hp) return syncTanga();
+  q.d = (q.d || 0) + 1;
+  if (by) by.k = (by.k || 0) + 1;
+  for (const [hitter, at] of hits) { // assist: tumama sa loob ng 10 segundo pero hindi siya ang nakapatay
+    const helper = hitter === TANGA_ID ? body : players.get(hitter);
+    if (helper && hitter !== by?.id && now - at < 10000) helper.a = (helper.a || 0) + 1;
+  }
+  hitLog.delete(q);
   Object.assign(q, { down: true, backAt: Date.now() + RESPAWN, front: dx * Math.sin(q.r || 0) + dz * Math.cos(q.r || 0) > 0 });
   syncTanga();
   sendPlayers(JSON.stringify({ type: 'event', text: `💀 ${q.name} natumba${head ? ' (headshot)' : ''}` }));
@@ -190,7 +204,10 @@ function tangaShoot(boss, say) {
   if (!war) return say("I-on muna ang It's time sa Debug");
   if (!body.gun) return say('Wala pang baril si TaNga. Pindutin ang Kuha ng baril.');
   if (me.down) return say('Patay ka pa, sandali lang');
+  if (body.rl) return say('Nagre-reload pa si TaNga');
+  if (--body.ammo <= 0) body.rl = Date.now() + 3000; // auto reload pag ubos, gaya ng player
   const dx = (me.x || 0) - body.x, dz = (me.z || 0) - body.z, d = Math.hypot(dx, dz) || 1;
+  body.gun = true; // hinuhugot muna kung nakasukbit
   body.r = Math.atan2(dx, dz); body.rs = 0; tangaGoal = null; tangaWait = Date.now() + 1500;
   sendPlayers(JSON.stringify({ type: 'shot', from: { x: body.x, y: body.y, z: body.z }, to: { x: me.x || 0, y: me.y || 0, z: me.z || 0 } }));
   damage(me, false, dx / d, dz / d, body);
@@ -217,6 +234,18 @@ function tangaCommand(boss, m) {
   }
   if (!body) return say('I-on muna si TaNga');
   if (body.down) return say('Patay pa si TaNga, sandali lang');
+  if (m.do === 'reload') {
+    if (!body.gun) return say('Wala pang baril si TaNga. Pindutin ang Kuha ng baril.');
+    if (body.rl || body.ammo === 10) return say(body.rl ? 'Nagre-reload na si TaNga' : 'Puno pa ang bala ni TaNga');
+    body.gun = true; body.rl = Date.now() + 3000;
+    return say('Nagre-reload si TaNga 🔄');
+  }
+  if (m.do === 'use') { // ilabas o isukbit sa likod; 2 = nakasukbit
+    if (!body.gun) return say('Wala pang baril si TaNga. Pindutin ang Kuha ng baril.');
+    body.gun = body.gun === 2 ? true : 2;
+    if (body.gun === 2) body.rl = 0; // binitawan ang baril: kanselado ang reload
+    return say(body.gun === 2 ? 'Isinukbit ni TaNga ang baril sa likod' : 'Hawak na ni TaNga ang baril');
+  }
   if (m.do === 'gun') {
     if (body.buying) return say('Kumukuha pa si TaNga, sandali lang');
     if (body.gun) { body.gun = false; return say('Ibinalik ni TaNga ang baril'); }
@@ -237,7 +266,7 @@ function tangaCommand(boss, m) {
   else if (m.do === 'ping' && [0, 300, 1000].includes(m.v)) { tangaPing = m.v; tangaPinged = 0; say(m.v ? `Kunwaring lag ni TaNga: ${m.v} ms` : 'Wala nang kunwaring lag'); }
   else if (m.do === 'jump') { body.rs = 0; tangaJump ||= Date.now(); }
   else if (m.do === 'crouch') { body.rs = 0; body.c = !body.c; }
-  else if (m.do === 'rest' && [0, 1, 2].includes(m.v)) { tangaLead = tangaGoal = null; body.c = false; body.rs = m.v; }
+  else if (m.do === 'rest' && [0, 1, 2, 3].includes(m.v)) { tangaLead = tangaGoal = null; body.c = false; body.rs = m.v; }
   else if (m.do === 'emote' && (['hi', 'point', 'dance', 'lol'].includes(m.v) || (/^c:\d+$/.test(m.v) && customs.has(Number(m.v.slice(2)))))) {
     tangaWait = Date.now() + 4000; tangaGoal = null; tangaEmote(m.v);
   }
@@ -251,12 +280,14 @@ function tangaStep() {
     if (d <= near + 0.01) return true; // may palugit: kung wala, puwedeng ma-stuck si TaNga sa tapat ng mesa
     const go = Math.min(d - near, step); body.x += dx / d * go; body.z += dz / d * go; body.r = Math.atan2(dx, dz);
   };
+  if (body.down && body.gun) Object.assign(body, { ammo: 10, rl: 0 }); // puno ulit pag respawn
+  else if (body.rl && now >= body.rl) Object.assign(body, { ammo: 10, rl: 0 });
   if (body.down) { tangaJump = body.y = 0; body.buying = false; }
   else if (body.buying) { // lakad sa harap ng Gun Table, turo, saka iaabot ang baril
     if (!body.boughtAt) {
       if (walk(-10, -2.6, 0.05, 0.25)) { body.r = Math.PI; body.boughtAt = now; tangaEmote('point'); }
     } else if (now - body.boughtAt > 1500) {
-      Object.assign(body, { buying: false, gun: true }); tangaWait = now + 2000;
+      Object.assign(body, { buying: false, gun: true, ammo: 10, rl: 0 }); tangaWait = now + 2000;
       sendPlayers(JSON.stringify({ type: 'event', text: 'May baril na si TaNga 🔫' }));
     }
   }
@@ -279,6 +310,15 @@ function tangaStep() {
   if (now - tangaSent >= (tangaPing || 0)) { tangaSent = now; players.set(TANGA_ID, { ...body, ...(noPing ? {} : { ping: tangaMs }) }); }
 }
 
+// Mga mensaheng Mod Menu lang ang nagpapadala
+const MOD_ONLY = new Set(['night', 'mod', 'sticker', 'custom', 'customms', 'customdel', 'friend', 'relay', 'botscore', 'war', 'zone', 'tanga']);
+function kick(ws, p) {
+  ws.kicked = true; ws.relayToken = ws.modKey = '';
+  ws.send(JSON.stringify({ type: 'kicked' }));
+  leave(p.id);
+  announce(`🚨 Na-kick si ${p.name}: sinubukang gamitin ang Mod Menu`);
+  setTimeout(() => ws.close?.(), 100);
+}
 wss.on('connection', (ws, req) => {
   // local = mismong computer ng server (walang proxy sa gitna)
   ws.local = !!req && !req.headers['x-forwarded-for'] && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
@@ -287,6 +327,7 @@ wss.on('connection', (ws, req) => {
   ws.send(modsMessage()); // para alam agad kung naka-off ang ping
   let second = 0, count = 0;
   ws.on('message', data => {
+    if (ws.kicked) return;
     // flood guard: hanggang 120 mensahe kada segundo (si Marvin exempted dahil sa bots)
     const now = Math.floor(Date.now() / 1000);
     if (now !== second) { second = now; count = 0; }
@@ -307,11 +348,14 @@ wss.on('connection', (ws, req) => {
       if (taken) return ws.send(JSON.stringify({ type: 'denied', name }));
       players.set(id, { id, name, color: pickColor(), x: 0, y: 0, z: 0, r: 0, ...(war && { hp: 100, down: false }) });
       ws.send(JSON.stringify({ type: 'joined', name }));
+      // offline (sa browser tumatakbo) ay walang Mod Menu: nasa totoong server lang ang code
+      if (!globalThis.document && name.toLowerCase() === 'marvin')
+        ws.send(JSON.stringify({ type: 'modcode', path: `/mod/${ws.modKey = crypto.randomUUID()}/` }));
       ws.lastState = null;
       ws.send(videoMessage());
       ws.send(doorMessage());
       ws.send(obbyMessage());
-      ws.send(warMessage());
+      ws.send(botScoreMessage()); ws.send(warMessage());
       ws.send(zonesMessage());
       ws.send(basketMessage());
       ws.send(JSON.stringify({ type: 'planks', list: [...planks.values()] }));
@@ -324,6 +368,8 @@ wss.on('connection', (ws, req) => {
       return;
     }
     const p = players.get(id);
+    // Anti-hack: utos ng Mod Menu mula sa hindi si Marvin = kick
+    if (p && p.name.toLowerCase() !== 'marvin' && MOD_ONLY.has(m?.type)) return kick(ws, p);
     if (p && m?.type === 'night' && p.name.toLowerCase() === 'marvin') {
       if (Date.now() - (ws.lastNight || 0) < 1000) return;
       ws.lastNight = Date.now();
@@ -408,6 +454,14 @@ wss.on('connection', (ws, req) => {
       for (const c of wss.clients) c.relayToken = ''; // isa lang sa isang pagkakataon
       ws.relayToken = crypto.randomUUID();
       return reply(ws.relayToken, 'Relay ON (experimental), ikaw lang');
+    }
+    if (p && m?.type === 'botscore' && typeof m.on === 'boolean' && p.name.toLowerCase() === 'marvin') {
+      botScore = m.on;
+      return sendPlayers(botScoreMessage());
+    }
+    if (p && m?.type === 'botkill') {
+      if (war && botScore && !p.down && Date.now() - (ws.lastBotKill || 0) >= 200) { ws.lastBotKill = Date.now(); p.k = (p.k || 0) + 1; }
+      return;
     }
     if (p && m?.type === 'war' && typeof m.on === 'boolean' && p.name.toLowerCase() === 'marvin') {
       if (m.on === war) return;
@@ -525,8 +579,8 @@ wss.on('connection', (ws, req) => {
       for (const c of wss.clients) if (c.readyState === 1 && players.has(c.id)) c.send(out);
     }
     if (p && m?.type === 'move' && [m.x, m.y, m.z, m.r].every(Number.isFinite))
-      Object.assign(p, { x: m.x, y: m.y, z: m.z, r: m.r, s: m.s === true, c: m.c === true, pr: m.pr === true, f: m.f === true, sl: m.sl === true, tk: m.tk === true, rs: [1, 2, 3].includes(m.rs) ? m.rs : 0, ut: m.ut === true, pl: m.pl === true, gun: [1, 2].includes(m.gun) ? m.gun : 0 });
-    if (p && m?.type === 'shot' && !p.down && ['x', 'y', 'z'].every(k => Number.isFinite(m.to?.[k])) && Date.now() - (ws.lastTracer || 0) >= 150) {
+      Object.assign(p, { x: m.x, y: m.y, z: m.z, r: m.r, s: m.s === true, c: m.c === true, pr: m.pr === true, f: m.f === true, sl: m.sl === true, tk: m.tk === true, rs: [1, 2, 3].includes(m.rs) ? m.rs : 0, ut: m.ut === true, pl: m.pl === true, gun: [1, 2, 3, 4].includes(m.gun) ? m.gun : 0 });
+    if (p && m?.type === 'shot' && !p.down && ['x', 'y', 'z'].every(k => Number.isFinite(m.to?.[k])) && Date.now() - (ws.lastTracer || 0) >= 70) {
       ws.lastTracer = Date.now();
       const out = JSON.stringify({ type: 'shot', exact: true, from: { x: p.x || 0, y: p.y || 0, z: p.z || 0 }, to: { x: m.to.x, y: m.to.y, z: m.to.z } });
       for (const c of wss.clients) if (c.readyState === 1 && c.id !== id && players.has(c.id)) c.send(out);
@@ -540,6 +594,7 @@ wss.on('connection', (ws, req) => {
 function leave(id) {
   const gone = players.get(id);
   if (!gone) return;
+  for (const c of wss.clients) if (c.id === id) c.modKey = '';
   players.delete(id);
   removePals(id);
   // Kapag umalis ang may dala, maiiwan ang basket kung nasaan siya

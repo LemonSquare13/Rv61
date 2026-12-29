@@ -1,0 +1,108 @@
+/* Itsura ng Mod Menu. Server lang ang may hawak. */
+#modBtn { position:fixed; left:180px; top:64px; z-index:4; width:48px; height:48px; font-size:22px; border:2px solid #fff; border-radius:12px; background:#ffc93c; touch-action:none; }
+#modMenu { position:fixed; left:12px; top:122px; z-index:4; display:flex; flex-direction:column; }
+#modBtn[hidden], #modMenu[hidden] { display:none; }
+#modMenu { transform-origin:top left; animation:popin .3s cubic-bezier(.3,1.6,.5,1); }
+body.touchtv :is(#modBtn, #modMenu) { pointer-events:auto; }
+#camMenu { position:fixed; left:240px; top:64px; z-index:4; display:flex; flex-direction:column; gap:6px; max-height:calc(100dvh - 72px); overflow-y:auto; padding:6px; border:0; border-radius:14px; background:#1b2442ee; }
+#camMenu[hidden], #camShow[hidden] { display:none; }
+#camMenu button { min-height:40px; min-width:40px; padding:6px 12px; font:700 14px Fredoka,"Trebuchet MS",sans-serif; border:0; border-radius:10px; background:#fff; color:#1b2442; touch-action:none; }
+#camMenu button[aria-pressed="true"] { background:#22c55e; color:#fff; }
+body.touchtv :is(#camMenu, #camShow) { pointer-events:auto; }
+#camMenu .grab { position:sticky; top:-6px; z-index:1; }
+#camMenu button { flex:none; }
+#camShow { position:fixed; z-index:6; padding:0; border:0; background:transparent; opacity:0; touch-action:none; }
+#camMenu, #director, .toolPanel { transform-origin:top left; animation:menuIn .3s ease-out; }
+#camMenu { display:grid; grid-template-columns:1fr 1fr; align-content:start; }
+#camMenu button:first-of-type { grid-column:1 / -1; }
+@media (max-height:500px) {#camMenu { gap:5px; }
+#camMenu button { min-height:36px; padding:4px 10px; font-size:13px; }
+
+}
+body :is(#modMenu, #camMenu, #director, .toolPanel) { background:#131b34f2; color:#eef1fb; border:1px solid #ffffff24; border-radius:16px; box-shadow:0 12px 32px #0007; padding:8px; gap:6px; font:600 13px/1.2 Fredoka,"Trebuchet MS",sans-serif; scrollbar-width:thin; }
+body :is(#modMenu, #camMenu, #director, .toolPanel) .grab { display:flex; align-items:center; gap:8px; min-height:32px; padding:0 4px; border-radius:0; background:#131b34; color:#fff; font:700 14px Fredoka,"Trebuchet MS",sans-serif; text-align:left; }
+body :is(#modMenu, #camMenu, #director, .toolPanel) .grab::before { content:'⠿'; color:#ffc93c; font-size:17px; }
+body #camMenu .grab { top:-8px; }
+body :is(#modMenu, #camMenu, #director, .toolPanel) :is(button, select) { min-height:36px; padding:4px 10px; border:1px solid #ffffff14; border-radius:10px; background:#27325a; color:#fff; font:600 13px Fredoka,"Trebuchet MS",sans-serif; }
+body :is(#modMenu, #camMenu, #director, .toolPanel) :is(button, select):active { background:#3a487a; }
+body :is(#modMenu, #camMenu, #director, .toolPanel) :is(button, select, textarea):focus-visible { outline:2px solid #ffc93c; outline-offset:1px; }
+body :is(#modMenu, #director) .switch::after { background-color:#56608a; }
+body :is(#modMenu, #director) .switch[aria-checked="true"]::after { background-color:#22c55e; }
+body #camMenu { width:200px; }
+body #camMenu button[aria-pressed="true"] { background:#22c55e; color:#08240f; }
+body.lite :is(#modMenu, #camMenu, #director, #customMenu, .toolPanel) { background:#131b34; box-shadow:none; animation:none; contain:paint; }
+body .toolPanel { position:fixed; left:min(304px, calc(100vw - 248px)); top:122px; z-index:5; width:240px; max-height:calc(100dvh - 180px); box-sizing:border-box; display:flex; flex-direction:column; }
+body #targetPanel { top:180px; }
+body .toolPanel[hidden] { display:none; }
+body .toolPanel .head { display:flex; gap:4px; margin:0; flex:none; }
+body .toolPanel .head .grab { flex:1; cursor:move; touch-action:none; user-select:none; -webkit-user-select:none; }
+body .toolPanel .head button { min-width:36px; }
+body .toolPanel .toolBox { position:static; margin:0; padding:0; border:0; border-radius:0; background:none; display:grid; grid-template-columns:1fr 1fr; grid-auto-rows:max-content; align-content:start; gap:6px; flex:0 1 auto; min-height:0; max-height:min(220px, 50dvh); overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; }
+body .toolPanel.sized .toolBox { flex:1 1 0; max-height:none; }
+body .toolPanel > :is(.head, .resize) { flex:none; }
+@media (max-height:500px) {body #tangaPanel, body #targetPanel { top:56px; max-height:calc(100dvh - 72px); }
+body #targetPanel { left:min(552px, calc(100vw - 248px)); }
+
+}
+body #targetPanel .toolBox { grid-template-columns:1fr; }
+body #director { width:min(300px, calc(100vw - 16px)); }
+body #director .head { top:-8px; background:#131b34; flex-wrap:nowrap; }
+body #director .head .grab { flex:1; }
+body #director .head .close { min-width:36px; }
+body #director textarea { height:min(92px, 24dvh); flex:none; border:1px solid #ffffff24; border-radius:10px; background:#0a0f21; color:#d6def5; padding:8px; font:12px/1.5 ui-monospace,monospace; }
+body #director p { gap:6px; }
+body #director .icons { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; }
+body #director .icons.two { grid-template-columns:3fr 1fr; }
+body #director .icons button { padding:0; min-width:0; font-size:17px; }
+body #director .icons button[aria-checked="true"] { background:#22c55e55; border-color:#22c55e; }
+body #director select { width:100%; }
+body #director output:empty { display:none; }
+body #director .go { border-color:transparent; background:#ffc93c; color:#14213d; font-weight:700; }
+body :is(#modMenu, #camMenu, #director, #customMenu, .toolPanel) { overflow:auto; overscroll-behavior:contain; touch-action:pan-x pan-y; }
+body :is(#modMenu, #camMenu, #director, #customMenu, .toolPanel) button { touch-action:pan-x pan-y; }
+body :is(#modMenu, #camMenu, #director, #customMenu, .toolPanel) .resize { position:sticky; bottom:-8px; z-index:2; display:block; flex:none; align-self:stretch; grid-column:1 / -1; min-height:30px; line-height:30px; text-align:right; padding-right:6px; background:#131b34; color:#ffc93c; font-size:20px; cursor:nwse-resize; touch-action:none; user-select:none; -webkit-user-select:none; }
+body :is(#modMenu, #camMenu).sized { align-content:start; }
+body #customMenu.sized .box { width:auto; max-width:none; }
+body :is(#customMenu, #director) { transform-origin:top left; animation:menuBounce .4s cubic-bezier(.3,1.5,.5,1); }
+body.lite :is(#customMenu, #director) { animation:none; }
+body #modMenu { width:280px; max-width:calc(100vw - 16px); max-height:calc(100dvh - 128px); box-sizing:border-box; padding:0 10px; gap:0; }
+body #modMenu[hidden] { display:none; }
+body #modMenu .modhead { padding:0; border:0; border-radius:0; position:sticky; top:0; z-index:1; flex:none; display:grid; grid-template-columns:1fr auto; align-items:center; background:#131b34; }
+body #modMenu .modhead .grab { min-height:34px; }
+body #modMenu .close { min-height:32px; min-width:32px; padding:0; border:0; background:none; color:#aab3d6; }
+body #modMenu .tabs { position:static; border:0; border-radius:0; background:none; padding:0; grid-column:1 / -1; display:flex; gap:4px; padding-bottom:4px; }
+body #modMenu .tabs button { flex:1; min-height:32px; padding:0; border:0; background:none; color:#aab3d6; }
+body #modMenu .tabs button[aria-pressed="true"] { background:#ffc93c; color:#14213d; }
+body #modMenu .pane { position:static; background:none; border:0; border-radius:0; padding:0; flex:none; display:flex; flex-direction:column; }
+body #modMenu .pane[hidden], body #modMenu .pane button[hidden] { display:none; }
+body #modMenu .pane button { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:40px; padding:4px 2px; border:0; border-top:1px solid #ffffff17; border-radius:0; background:none; text-align:left; }
+body #modMenu .pane button:active { background:#ffffff14; }
+body #modMenu .pane button.opens::after { content:'›'; width:auto; height:auto; background:none; color:#aab3d6; font-size:20px; }
+body #modMenu .pane button.opens[aria-checked="true"]::after { color:#ffc93c; }
+body #modMenu .resize { bottom:0; align-self:flex-end; flex:none; min-width:30px; min-height:30px; line-height:30px; margin-right:-8px; padding:0; text-align:center; background:#131b34; font-size:20px; }
+body #modMenu .pane button.action { justify-content:center; margin:4px 0; border:1px solid #ffc93c; border-radius:10px; color:#ffc93c; }
+body #modMenu button:disabled { opacity:.45; }
+@media (max-height:500px) {body #modMenu .pane button { min-height:34px; }
+
+}
+body #camMenu .grab { grid-column:1; grid-row:1; }
+body #camMenu button.close { grid-column:2; grid-row:1; justify-self:end; position:sticky; top:-8px; z-index:2; min-width:36px; border:0; background:#131b34; color:#aab3d6; }
+body #customMenu .grab { display:flex; align-items:center; gap:8px; min-height:36px; padding:0 4px; background:none; color:#fff; font:700 14px Fredoka,"Trebuchet MS",sans-serif; text-align:left; }
+body #customMenu .grab::before { content:'⠿'; color:#ffc93c; font-size:17px; }
+body #director .icons button[data-label] { min-height:44px; line-height:1.1; }
+body #director .icons button[data-label]::after { content:attr(data-label); display:block; font-size:9px; white-space:nowrap; }
+body #director.min > :not(.head) { display:none; }
+body #director.min { height:auto !important; }
+@media (max-height:500px) {body #modMenu { left:calc(50% - 140px); top:8px; max-height:calc(100dvh - 84px); }
+body #director { left:calc(50% - 130px); right:auto; top:8px; width:260px; max-height:calc(100dvh - 84px); }
+body #director textarea { height:52px; }
+
+}
+body #modMenu .tabs button, body #modMenu .close, body #modMenu .modhead .grab { min-height:44px; }
+body #modMenu .close { min-width:44px; }
+body #modMenu .pane button { min-height:44px; }
+@media (max-height:500px) {body #modMenu { left:236px; top:56px; max-height:calc(100dvh - 64px); }
+body #modMenu .pane button { min-height:44px; }
+
+}
+body.bench :is(#modBtn, #modMenu) { display:none !important; }

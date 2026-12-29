@@ -1,7 +1,7 @@
 // Offline support: network muna (para laging bago), cache pag walang internet
-const CACHE = 'blocky-v193';
+const CACHE = 'blocky-v209';
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
-const FILES = ['./', './game.js', './cable.js', './bots.js', './sticker.js', './custom.js', './director.js', './offline.js', './mode.js', './batch.js', './three.js', CDN,
+const FILES = ['./', './game.js', './cable.js', './sticker.js', './custom.js', './offline.js', './mode.js', './batch.js', './three.js', CDN,
   'https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap'];
 self.addEventListener('install', e => {
   self.skipWaiting();
@@ -12,7 +12,7 @@ self.addEventListener('activate', e => e.waitUntil(caches.keys()
   .then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
-  if (url.pathname.startsWith('/relay')) return; // huwag i-cache ang video
+  if (url.pathname.startsWith('/relay') || url.pathname.startsWith('/mod/')) return; // huwag i-cache ang video at Mod Menu
   const fixed = req.url === CDN || url.hostname.startsWith('fonts.'); // hindi nagbabago: cache muna
   if (req.method !== 'GET' || (url.origin !== location.origin && !fixed)) return;
   e.respondWith((async () => {
